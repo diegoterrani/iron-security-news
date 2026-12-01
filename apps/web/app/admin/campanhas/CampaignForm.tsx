@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from "react";
 import { CalendarClock, Send, Upload } from "lucide-react";
 import {
-  DESTINATIONS, DESTINATION_KEYS, captionLength, checkFiles, storageName, type DestinationKey,
+  COVER, DESTINATIONS, DESTINATION_KEYS, captionLength, checkCover, checkFiles, coverStorageName, storageName, type DestinationKey,
 } from "@/lib/admin/campaigns";
 import { createClient } from "@/lib/supabase/client";
 import { createCampaignPost, type CampaignActionState } from "./actions";
@@ -16,19 +16,20 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
   const firstAvailable = DESTINATION_KEYS.find((k) => available[k]) ?? "ig_reel";
   const [destKey, setDestKey] = useState<DestinationKey>(firstAvailable);
   const [files, setFiles] = useState<File[]>([]);
+  const [cover, setCover] = useState<File | null>(null);
   const [caption, setCaption] = useState("");
   const [now, setNow] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [state, setState] = useState<CampaignActionState>({});
   const formRef = useRef<HTMLFormElement>(null);
   const dest = DESTINATIONS[destKey];
-  const fileError = useMemo(() => (files.length ? checkFiles(dest, files) : null), [dest, files]);
+  const fileError = useMemo(() => (files.length ? checkFiles(dest, files) : null) ?? (dest.cover ? checkCover(cover) : null), [dest, files, cover]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setState({});
     const form = new FormData(e.currentTarget);
-    const err = checkFiles(dest, files);
+    const err = checkFiles(dest, files) ?? (dest.cover ? checkCover(cover) : null);
     if (err) return setState({ ok: false, message: err });
     if (captionLength(dest, caption) > dest.captionMax) return setState({ ok: false, message: `Legenda acima de ${dest.captionMax} caracteres.` });
     const when = now ? "" : String(form.get("when") ?? "");
@@ -53,6 +54,19 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
         }
         paths.push(path);
       }
+      // Capa do Reels (opcional), na mesma pasta do vídeo.
+      let coverPath: string | undefined;
+      if (dest.cover && cover) {
+        setBusy(`Enviando a capa: ${cover.name}…`);
+        coverPath = `${folder}/${coverStorageName(cover.name)}`;
+        const { error } = await supabase.storage.from("media").upload(coverPath, cover, {
+          upsert: false, cacheControl: "31536000", contentType: cover.type || undefined,
+        });
+        if (error) {
+          setBusy(null);
+          return setState({ ok: false, message: `Falha ao enviar a capa ${cover.name}: ${error.message}` });
+        }
+      }
       // 2) Agendamento (regras finais no banco).
       setBusy("Agendando…");
       const r = await createCampaignPost({
@@ -62,11 +76,13 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
         first_comment: dest.firstComment ? String(form.get("first_comment") ?? "") : undefined,
         doc_title: String(form.get("doc_title") ?? ""),
         media: paths,
+        cover: coverPath,
         when: when || undefined,
       });
       setState(r);
       if (r.ok) {
         setFiles([]);
+        setCover(null);
         setCaption("");
         formRef.current?.reset();
       }
@@ -80,7 +96,7 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
   return (
     <form ref={formRef} className="form" onSubmit={onSubmit} autoComplete="off">
       <label className="form__label" htmlFor="c-dest">Destino</label>
-      <select id="c-dest" className="input" value={destKey} onChange={(e) => { setDestKey(e.target.value as DestinationKey); setFiles([]); }}>
+      <select id="c-dest" className="input" value={destKey} onChange={(e) => { setDestKey(e.target.value as DestinationKey); setFiles([]); setCover(null); }}>
         {DESTINATION_KEYS.map((k) => (
           <option key={k} value={k} disabled={!available[k]}>{DESTINATIONS[k].label}{available[k] ? "" : " (conta não conectada)"}</option>
         ))}
@@ -95,6 +111,16 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
       <input id="c-files" type="file" className="input" accept={dest.accept} multiple={dest.max > 1} required
         onChange={(e) => setFiles([...(e.target.files ?? [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR", { numeric: true })))} />
       {files.length > 1 && <p className="section-hint">Ordem: {files.map((f) => f.name).join(" → ")}</p>}
+      {dest.cover && (
+        <>
+          <label className="form__label" htmlFor="c-cover">
+            Capa (opcional) · {COVER.exts.map((x) => `.${x}`).join(", ")} · até {COVER.maxMb} MB · ideal 1080×1920
+          </label>
+          <input id="c-cover" type="file" className="input" accept={COVER.accept}
+            onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
+          <p className="section-hint">Sem capa, o Instagram usa o primeiro quadro do vídeo.</p>
+        </>
+      )}
       {fileError && <p className="form__error" role="alert">{fileError}</p>}
 
       {dest.needsTitle && (

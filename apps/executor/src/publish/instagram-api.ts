@@ -127,6 +127,8 @@ export interface ReelInput {
   token: string;
   videoUrl: string; // MP4 público (H.264 + AAC, 9:16)
   caption: string;
+  /** Capa própria (JPEG público, ideal 1080×1920). Sem ela, o Instagram usa o 1º quadro do vídeo. */
+  coverUrl?: string;
 }
 
 /**
@@ -139,6 +141,7 @@ export async function publishReel(deps: IgApiDeps, input: ReelInput): Promise<{ 
   const creationId = idOf(
     await call(deps, input.token, "POST", `${input.igUserId}/media`, {
       media_type: "REELS", video_url: input.videoUrl, caption: input.caption, share_to_feed: "true",
+      ...(input.coverUrl ? { cover_url: input.coverUrl } : {}),
     }),
     "reels",
   );
