@@ -58,7 +58,8 @@ export async function createCampaignPost(raw: unknown): Promise<CampaignActionSt
     p_scheduled_for: when,
     p_first_comment: dest.firstComment ? d.first_comment : null,
     p_doc_title: d.doc_title,
-    p_cover: dest.cover ? d.cover ?? null : null,
+    // Só manda p_cover quando há capa: assim o painel segue funcionando mesmo antes da migration da capa rodar.
+    ...(dest.cover && d.cover ? { p_cover: d.cover } : {}),
   });
   if (error) return { ok: false, message: rpcErrorMessage(error.message) };
   console.info(JSON.stringify({ module: "campaign", event: "scheduled", destination: d.destination, files: d.media.length, cover: Boolean(d.cover) }));
