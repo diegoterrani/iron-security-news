@@ -40,6 +40,8 @@ export interface CampaignPost {
   first_comment: string | null;
   doc_title: string | null;
   media: string[];
+  /** Reels: capa própria (JPEG ou PNG em campanhas/<uuid>/). */
+  cover?: string | null;
   attempts: number;
   integration_id: string | null;
 }
@@ -55,6 +57,8 @@ interface Published {
 const STUCK_MINUTES = 30;
 const MAX_RATE_LIMIT_RETRIES = 3;
 export const MEDIA_PATH_RE = /^campanhas\/(?:auto\/)?[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(mp4|jpg|jpeg|png|pdf)$/;
+/** Capa do Reels: imagem enviada pelo painel (mesma regra do banco, campaign_posts_cover_check). */
+export const COVER_PATH_RE = /^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(jpg|jpeg|png)$/;
 const MAX_DOWNLOAD = 500 * 1024 * 1024;
 const NETWORK: Record<CampaignPost["channel"], string> = { instagram: "Instagram", linkedin: "LinkedIn" };
 
@@ -73,7 +77,7 @@ export async function publishDueCampaignPosts(deps: CampaignPublishDeps): Promis
                        where status = 'pending' and scheduled_for <= now()
                        order by scheduled_for limit 1 for update skip locked)
       returning cp.id, cp.channel::text as channel, cp.target, cp.format, cp.caption, cp.first_comment, cp.doc_title,
-                cp.media, cp.attempts, cp.integration_id`,
+                cp.media, cp.cover, cp.attempts, cp.integration_id`,
   );
   let published = 0;
   for (const p of posts) {
@@ -122,18 +126,21 @@ async function publishOne(deps: CampaignPublishDeps, p: CampaignPost): Promise<"
   if (!Array.isArray(p.media) || p.media.length === 0 || !p.media.every((m) => MEDIA_PATH_RE.test(m))) {
     throw new PublishError("Arquivo da campanha com caminho inválido.");
   }
+  if (p.cover && (p.format !== "reel" || !COVER_PATH_RE.test(p.cover))) throw new PublishError("Capa do Reels com caminho inválido.");
 
   if (p.channel === "instagram") {
     // O Instagram baixa a mídia por URL pública; carrossel só aceita JPEG (PNG é convertido uma vez).
     const urls = p.format === "carousel"
       ? await Promise.all(p.media.map((path) => ensureJpeg(deps, p.id, path)))
       : p.media.map((path) => publicUrl(deps.storage, path));
+    // Capa do Reels: a API só aceita JPEG (PNG é convertido uma vez, como no carrossel).
+    const coverUrl = p.format === "reel" && p.cover ? await ensureJpeg(deps, p.id, p.cover) : undefined;
     if (deps.dryRun) return "dry-run";
     const token = await openToken(deps, integ.access_token_enc, `instagram:${integ.account_id}`);
     const api: IgApiDeps = { ...deps.ig, host: integ.meta?.api_host === "facebook" ? "facebook" : "instagram" };
     const caption = p.caption.trim().slice(0, 2200);
     const r = p.format === "reel"
-      ? await publishReel(api, { igUserId: integ.account_id, token, videoUrl: urls[0]!, caption })
+      ? await publishReel(api, { igUserId: integ.account_id, token, videoUrl: urls[0]!, caption, coverUrl })
       : await publishCarousel(api, { igUserId: integ.account_id, token, imageUrls: urls, caption });
     return { externalId: r.mediaId, url: r.permalink };
   }

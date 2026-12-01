@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getViewer, rpcErrorMessage } from "@/lib/admin/data";
-import { DESTINATIONS, MEDIA_PATH_RE, brasiliaToIso, captionLength, extOf, isDestinationKey } from "@/lib/admin/campaigns";
+import { COVER_PATH_RE, DESTINATIONS, MEDIA_PATH_RE, brasiliaToIso, captionLength, extOf, isDestinationKey } from "@/lib/admin/campaigns";
 import { createClient } from "@/lib/supabase/server";
 
 export type CampaignActionState = { ok?: boolean; message?: string };
@@ -16,6 +16,7 @@ const Input = z.object({
   first_comment: optionalText(1250),
   doc_title: optionalText(200),
   media: z.array(z.string().regex(MEDIA_PATH_RE, "Arquivo inválido.")).min(1).max(10),
+  cover: z.string().regex(COVER_PATH_RE, "Capa inválida.").optional(),
   when: z.string().trim().optional(),
 });
 
@@ -36,6 +37,9 @@ export async function createCampaignPost(raw: unknown): Promise<CampaignActionSt
     return { ok: false, message: `Legenda com até ${dest.captionMax} caracteres${dest.channel === "linkedin" ? " no LinkedIn (hashtags e símbolos contam a mais)" : ""}.` };
   }
   if (d.media.some((m) => !dest.exts.includes(extOf(m)))) return { ok: false, message: "Arquivo não serve para este destino." };
+  if (d.cover && (!dest.cover || d.cover.split("/")[1] !== d.media[0]!.split("/")[1])) {
+    return { ok: false, message: "Capa inválida para este destino." };
+  }
   if (dest.needsTitle && !d.doc_title) return { ok: false, message: "Dê um título ao documento." };
   let when: string | null = null;
   if (d.when) {
@@ -54,9 +58,11 @@ export async function createCampaignPost(raw: unknown): Promise<CampaignActionSt
     p_scheduled_for: when,
     p_first_comment: dest.firstComment ? d.first_comment : null,
     p_doc_title: d.doc_title,
+    // Só manda p_cover quando há capa: assim o painel segue funcionando mesmo antes da migration da capa rodar.
+    ...(dest.cover && d.cover ? { p_cover: d.cover } : {}),
   });
   if (error) return { ok: false, message: rpcErrorMessage(error.message) };
-  console.info(JSON.stringify({ module: "campaign", event: "scheduled", destination: d.destination, files: d.media.length }));
+  console.info(JSON.stringify({ module: "campaign", event: "scheduled", destination: d.destination, files: d.media.length, cover: Boolean(d.cover) }));
   revalidatePath("/admin/campanhas");
   const at = (data as { scheduled_for?: string } | null)?.scheduled_for;
   const label = at && when

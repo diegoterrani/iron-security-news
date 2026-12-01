@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DESTINATIONS, captionLength, linkedinCaptionLength, MEDIA_PATH_RE, brasiliaToIso, checkFiles, destinationLabel, isDestinationKey, storageName,
+  COVER_PATH_RE, DESTINATIONS, captionLength, checkCover, coverStorageName, linkedinCaptionLength, MEDIA_PATH_RE, brasiliaToIso, checkFiles, destinationLabel, isDestinationKey, storageName,
 } from "../lib/admin/campaigns";
 
 const MB = 1024 * 1024;
@@ -22,6 +22,25 @@ describe("campanhas: arquivos", () => {
   it("só aceita caminhos dentro de campanhas/<uuid>/", () => {
     expect(MEDIA_PATH_RE.test("campanhas/../x.pdf")).toBe(false);
     expect(MEDIA_PATH_RE.test("stories/0b6f4c1e-1111-4a2b-9c3d-123456789abc/a.pdf")).toBe(false);
+  });
+});
+
+describe("campanhas: capa do Reels", () => {
+  it("só o Reels aceita capa; nome casa com a regra do banco", () => {
+    expect(DESTINATIONS.ig_reel.cover).toBe(true);
+    expect(DESTINATIONS.ig_carousel.cover).toBe(false);
+    expect(DESTINATIONS.li_member_video.cover).toBe(false);
+    const name = coverStorageName("Capa Boato RSA (9x16).PNG");
+    expect(name).toBe("capa-capa-boato-rsa-9x16.png");
+    expect(COVER_PATH_RE.test(`campanhas/0b6f4c1e-1111-4a2b-9c3d-123456789abc/${name}`)).toBe(true);
+    expect(COVER_PATH_RE.test("campanhas/0b6f4c1e-1111-4a2b-9c3d-123456789abc/capa.mp4")).toBe(false);
+    expect(COVER_PATH_RE.test("campanhas/auto/0b6f4c1e-1111-4a2b-9c3d-123456789abc/capa.jpg")).toBe(false);
+  });
+  it("confere extensão e tamanho da capa (opcional)", () => {
+    expect(checkCover(null)).toBeNull();
+    expect(checkCover({ name: "capa.jpg", size: 500_000 })).toBeNull();
+    expect(checkCover({ name: "capa.webp", size: 500_000 })).toMatch(/\.jpg/);
+    expect(checkCover({ name: "capa.png", size: 9 * MB })).toMatch(/8 MB/);
   });
 });
 

@@ -20,17 +20,19 @@ export interface Destination {
   /** LinkedIn: 1º comentário (link) e título da mídia. */
   firstComment: boolean;
   needsTitle: boolean;
+  /** Instagram Reels: aceita capa própria (JPEG/PNG). */
+  cover: boolean;
 }
 
 const IMG = { exts: ["jpg", "jpeg", "png"], accept: ".jpg,.jpeg,.png,image/jpeg,image/png" };
 const MP4 = { exts: ["mp4"], accept: ".mp4,video/mp4" };
 const PDF = { exts: ["pdf"], accept: ".pdf,application/pdf" };
 const ig = { channel: "instagram", target: "default", captionMax: 2200, firstComment: false, needsTitle: false } as const;
-const li = (target: "member" | "organization") => ({ channel: "linkedin", target, captionMax: 3000, firstComment: true } as const);
+const li = (target: "member" | "organization") => ({ channel: "linkedin", target, captionMax: 3000, firstComment: true, cover: false } as const);
 
 export const DESTINATIONS = {
-  ig_reel: { ...ig, label: "Instagram · Reels (vídeo)", format: "reel", ...MP4, min: 1, max: 1, maxMb: 300 },
-  ig_carousel: { ...ig, label: "Instagram · Carrossel (2 a 10 imagens)", format: "carousel", ...IMG, min: 2, max: 10, maxMb: 8 },
+  ig_reel: { ...ig, label: "Instagram · Reels (vídeo)", format: "reel", ...MP4, min: 1, max: 1, maxMb: 300, cover: true },
+  ig_carousel: { ...ig, label: "Instagram · Carrossel (2 a 10 imagens)", format: "carousel", ...IMG, min: 2, max: 10, maxMb: 8, cover: false },
   li_member_video: { ...li("member"), label: "LinkedIn perfil · Vídeo", format: "video", ...MP4, min: 1, max: 1, maxMb: 500, needsTitle: false },
   li_member_document: { ...li("member"), label: "LinkedIn perfil · Carrossel PDF", format: "document", ...PDF, min: 1, max: 1, maxMb: 100, needsTitle: true },
   li_member_image: { ...li("member"), label: "LinkedIn perfil · Imagem", format: "image", ...IMG, min: 1, max: 1, maxMb: 8, needsTitle: false },
@@ -46,6 +48,21 @@ export const isDestinationKey = (v: unknown): v is DestinationKey => typeof v ==
 
 /** Mesmo padrão da policy do Storage e da RPC. */
 export const MEDIA_PATH_RE = /^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(mp4|jpg|jpeg|png|pdf)$/;
+
+/** Capa do Reels: imagem na mesma pasta do vídeo (mesmo padrão do banco, campaign_posts_cover_check). */
+export const COVER_PATH_RE = /^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(jpg|jpeg|png)$/;
+export const COVER = { exts: IMG.exts, accept: IMG.accept, maxMb: 8 } as const;
+
+/** Nome da capa no Storage: fica ao lado do vídeo, com prefixo "capa-" para não colidir com ele. */
+export const coverStorageName = (original: string) => `capa-${storageName(0, original).slice(3)}`;
+
+/** Confere a capa escolhida (opcional). `null` = tudo certo ou sem capa. */
+export function checkCover(file: { name: string; size: number } | null): string | null {
+  if (!file) return null;
+  if (!COVER.exts.includes(extOf(file.name))) return `Capa ${file.name}: use .jpg, .jpeg ou .png.`;
+  if (file.size <= 0 || file.size > COVER.maxMb * 1024 * 1024) return `Capa ${file.name}: até ${COVER.maxMb} MB.`;
+  return null;
+}
 
 export const extOf = (name: string) => (name.match(/\.([A-Za-z0-9]+)$/)?.[1] ?? "").toLowerCase();
 

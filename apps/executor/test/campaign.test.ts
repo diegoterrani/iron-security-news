@@ -260,5 +260,45 @@ describe("publishDueCampaignPosts", () => {
     })).toBe(1);
     expect(new URLSearchParams(String(calls[0]!.body)).get("video_url"))
       .toBe(`https://proj.supabase.co/storage/v1/object/public/media/campanhas/${UUID}/01-reel.mp4`);
+    expect(new URLSearchParams(String(calls[0]!.body)).has("cover_url")).toBe(false);
+  });
+
+  it("Reels com capa JPEG: manda cover_url com a URL pública da capa", async () => {
+    const enc = await encryptToken(KEY, "EAATOKEN", "instagram:123");
+    const integ = { channel: "instagram", target: "default", account_id: "123", access_token_enc: Buffer.from(enc), status: "active", expires_at: null, meta: { api_host: "facebook" } };
+    const post = liPost({
+      channel: "instagram", target: "default", format: "reel", first_comment: null, doc_title: null,
+      media: [`campanhas/${UUID}/01-reel.mp4`], cover: `campanhas/${UUID}/capa-boato-rsa.jpg`,
+    });
+    const { pool } = fakePool(post, integ);
+    const { f, calls } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/900")) return { status_code: "FINISHED" };
+      if (c.url.pathname.endsWith("/media_publish")) return { id: "901" };
+      return { permalink: "https://www.instagram.com/reel/x/" };
+    });
+    expect(await publishDueCampaignPosts({
+      pool, log, storage, tokenKey: KEY, dryRun: false, ig: { graphVersion: "v23.0", fetchImpl: f, sleep: async () => undefined }, li: li(f), fetchImpl: f,
+    })).toBe(1);
+    const create = new URLSearchParams(String(calls[0]!.body));
+    expect(create.get("media_type")).toBe("REELS");
+    expect(create.get("cover_url")).toBe(`https://proj.supabase.co/storage/v1/object/public/media/campanhas/${UUID}/capa-boato-rsa.jpg`);
+  });
+
+  it("capa fora da pasta de campanhas ou em post que não é Reels: falha sem chamar a API", async () => {
+    const enc = await encryptToken(KEY, "EAATOKEN", "instagram:123");
+    const integ = { channel: "instagram", target: "default", account_id: "123", access_token_enc: Buffer.from(enc), status: "active", expires_at: null, meta: {} };
+    for (const bad of [
+      { format: "reel", cover: "stories/x/capa.jpg" },
+      { format: "reel", cover: `campanhas/${UUID}/../capa.jpg` },
+      { format: "carousel", cover: `campanhas/${UUID}/capa.jpg`, media: [`campanhas/${UUID}/a.jpg`, `campanhas/${UUID}/b.jpg`] },
+    ]) {
+      const post = liPost({ channel: "instagram", target: "default", first_comment: null, doc_title: null, media: [`campanhas/${UUID}/01-reel.mp4`], ...bad } as Partial<CampaignPost>);
+      const { pool, updates } = fakePool(post, integ);
+      const { f, calls } = api(() => ({}));
+      await publishDueCampaignPosts({ pool, log, storage, tokenKey: KEY, dryRun: false, ig: { graphVersion: "v23.0", fetchImpl: f }, li: li(f), fetchImpl: f });
+      expect(calls).toHaveLength(0);
+      expect(String(updates.find((u) => /status = 'failed', last_error = \$2/.test(u.sql))!.params[1])).toMatch(/Capa do Reels/);
+    }
   });
 });
