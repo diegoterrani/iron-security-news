@@ -2,9 +2,9 @@
  * Campanhas (/admin/campanhas): destinos aceitos e regras de entrada. Repete as regras da RPC
  * campaign_post_create só para dar a mensagem antes do upload; quem decide é o banco.
  */
-export type CampaignChannel = "instagram" | "linkedin";
+export type CampaignChannel = "instagram" | "linkedin" | "whatsapp";
 export type CampaignTarget = "default" | "member" | "organization";
-export type CampaignFormat = "reel" | "carousel" | "video" | "document" | "image";
+export type CampaignFormat = "reel" | "carousel" | "video" | "document" | "image" | "text";
 
 export interface Destination {
   label: string;
@@ -39,6 +39,11 @@ export const DESTINATIONS = {
   li_org_video: { ...li("organization"), label: "LinkedIn página IRON · Vídeo", format: "video", ...MP4, min: 1, max: 1, maxMb: 500, needsTitle: false },
   li_org_document: { ...li("organization"), label: "LinkedIn página IRON · Carrossel PDF", format: "document", ...PDF, min: 1, max: 1, maxMb: 100, needsTitle: true },
   li_org_image: { ...li("organization"), label: "LinkedIn página IRON · Imagem", format: "image", ...IMG, min: 1, max: 1, maxMb: 8, needsTitle: false },
+  // Só texto (o link gera a prévia no WhatsApp); entra sempre como Pronto e sai pelo botão Disparar.
+  wa_group: {
+    label: "WhatsApp · Grupo (texto)", channel: "whatsapp", target: "default", format: "text", exts: [] as string[], accept: "",
+    min: 0, max: 0, maxMb: 0, captionMax: 1500, firstComment: false, needsTitle: false, cover: false,
+  },
 } satisfies Record<string, Destination>;
 
 export type DestinationKey = keyof typeof DESTINATIONS;
@@ -123,6 +128,23 @@ export const POST_STATUS_LABEL = {
   pending: "Agendada", publishing: "Publicando", published: "Publicada", failed: "Falhou", skipped: "Cancelada",
 } as const;
 export type CampaignPostStatus = keyof typeof POST_STATUS_LABEL;
+
+/** Estado do item na Central: "Pronto" = pending sem horário (só sai pelo botão Disparar). */
+export type ItemState = CampaignPostStatus | "ready";
+export const ITEM_STATE_LABEL: Record<ItemState, string> = { ...POST_STATUS_LABEL, ready: "Pronto" };
+export const itemState = (status: CampaignPostStatus, scheduledFor: string | null): ItemState =>
+  status === "pending" && !scheduledFor ? "ready" : status;
+
+/** Status do envio ao grupo (fila whatsapp_posts, enviada pelo relay da VPS). */
+export const WHATSAPP_STATUS_LABEL: Record<string, string> = {
+  pending: "Na fila do WhatsApp", sending: "Enviando ao WhatsApp", sent: "Enviada ao grupo", failed: "Falhou no WhatsApp",
+};
+
+/** URL pública de um arquivo da campanha (bucket público `media`), para prévia da capa e da mídia. */
+export function mediaPublicUrl(supabaseUrl: string, path: string): string | null {
+  if (!/^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(mp4|jpg|jpeg|png|pdf)$/.test(path)) return null;
+  return `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/media/${path}`;
+}
 
 /** Rótulo do destino a partir da linha do banco. */
 export function destinationLabel(channel: string, target: string, format: string): string {

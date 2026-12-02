@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  COVER_PATH_RE, DESTINATIONS, captionLength, checkCover, coverStorageName, linkedinCaptionLength, MEDIA_PATH_RE, brasiliaToIso, checkFiles, destinationLabel, isDestinationKey, storageName,
+  COVER_PATH_RE, DESTINATIONS, ITEM_STATE_LABEL, captionLength, itemState, mediaPublicUrl, checkCover, coverStorageName, linkedinCaptionLength, MEDIA_PATH_RE, brasiliaToIso, checkFiles, destinationLabel, isDestinationKey, storageName,
 } from "../lib/admin/campaigns";
 
 const MB = 1024 * 1024;
@@ -69,5 +69,30 @@ describe("campanhas: tamanho da legenda no LinkedIn", () => {
     const text = `${"a".repeat(2990)} #CISO`;
     expect(captionLength(DESTINATIONS.li_member_video, text)).toBeGreaterThan(3000);
     expect(captionLength(DESTINATIONS.ig_reel, text)).toBe(2996);
+  });
+});
+
+describe("central de publicação", () => {
+  it("WhatsApp é destino só de texto, sem arquivo nem capa", () => {
+    const wa = DESTINATIONS.wa_group;
+    expect(wa.channel).toBe("whatsapp");
+    expect(wa.format).toBe("text");
+    expect(wa.max).toBe(0);
+    expect(wa.cover).toBe(false);
+    expect(wa.captionMax).toBe(1500);
+    expect(checkFiles(wa, [])).toBeNull();
+    expect(destinationLabel("whatsapp", "default", "text")).toBe(wa.label);
+  });
+  it("estado do item: pendente sem horário = Pronto", () => {
+    expect(itemState("pending", null)).toBe("ready");
+    expect(itemState("pending", "2026-12-02T21:00:00Z")).toBe("pending");
+    expect(itemState("published", null)).toBe("published");
+    expect(ITEM_STATE_LABEL.ready).toBe("Pronto");
+  });
+  it("URL pública só para caminhos de campanha", () => {
+    const path = "campanhas/0b6f4c1e-1111-4a2b-9c3d-123456789abc/capa-x.jpg";
+    expect(mediaPublicUrl("https://abc.supabase.co/", path)).toBe(`https://abc.supabase.co/storage/v1/object/public/media/${path}`);
+    expect(mediaPublicUrl("https://abc.supabase.co", "campanhas/../segredo.jpg")).toBeNull();
+    expect(mediaPublicUrl("https://abc.supabase.co", "stories/0b6f4c1e-1111-4a2b-9c3d-123456789abc/a.jpg")).toBeNull();
   });
 });

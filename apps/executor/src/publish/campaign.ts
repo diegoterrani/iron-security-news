@@ -75,6 +75,8 @@ export async function publishDueCampaignPosts(deps: CampaignPublishDeps): Promis
     `update campaign_posts cp set status = 'publishing', attempts = cp.attempts + 1
       where cp.id in (select id from campaign_posts
                        where status = 'pending' and scheduled_for <= now()
+                         -- WhatsApp sai pelo disparo do painel (fila whatsapp_posts), nunca por aqui.
+                         and channel in ('instagram', 'linkedin')
                        order by scheduled_for limit 1 for update skip locked)
       returning cp.id, cp.channel::text as channel, cp.target, cp.format, cp.caption, cp.first_comment, cp.doc_title,
                 cp.media, cp.cover, cp.attempts, cp.integration_id`,

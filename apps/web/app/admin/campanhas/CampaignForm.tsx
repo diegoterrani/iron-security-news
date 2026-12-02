@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { CalendarClock, Send, Upload } from "lucide-react";
+import { CalendarClock, PackageCheck, Send, Upload } from "lucide-react";
 import {
   COVER, DESTINATIONS, DESTINATION_KEYS, captionLength, checkCover, checkFiles, coverStorageName, storageName, type DestinationKey,
 } from "@/lib/admin/campaigns";
@@ -12,17 +12,27 @@ import { createCampaignPost, type CampaignActionState } from "./actions";
  * (media/campanhas/<uuid>/…; a policy só deixa admin com MFA), sem passar pela Vercel, que limita o
  * corpo das requisições. Depois a server action agenda pela RPC, que confere tudo de novo no banco.
  */
-export function CampaignForm({ available }: { available: Record<DestinationKey, boolean> }) {
+type Mode = "hold" | "now" | "at";
+
+export function CampaignForm({ available, packages }: {
+  available: Record<DestinationKey, boolean>;
+  /** Pacotes recentes para juntar a peça (ex.: o Reels e o post do LinkedIn do mesmo episódio). */
+  packages: { id: string; title: string }[];
+}) {
   const firstAvailable = DESTINATION_KEYS.find((k) => available[k]) ?? "ig_reel";
   const [destKey, setDestKey] = useState<DestinationKey>(firstAvailable);
   const [files, setFiles] = useState<File[]>([]);
   const [cover, setCover] = useState<File | null>(null);
   const [caption, setCaption] = useState("");
-  const [now, setNow] = useState(true);
+  // Padrão da Central: a peça entra Pronta e sai pelo botão Disparar.
+  const [mode, setMode] = useState<Mode>("hold");
   const [busy, setBusy] = useState<string | null>(null);
   const [state, setState] = useState<CampaignActionState>({});
   const formRef = useRef<HTMLFormElement>(null);
   const dest = DESTINATIONS[destKey];
+  const textOnly = dest.max === 0;
+  // WhatsApp sempre entra Pronto (o disparo confere o teto de envios).
+  const effMode: Mode = dest.channel === "whatsapp" ? "hold" : mode;
   const fileError = useMemo(() => (files.length ? checkFiles(dest, files) : null) ?? (dest.cover ? checkCover(cover) : null), [dest, files, cover]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -32,10 +42,13 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
     const err = checkFiles(dest, files) ?? (dest.cover ? checkCover(cover) : null);
     if (err) return setState({ ok: false, message: err });
     if (captionLength(dest, caption) > dest.captionMax) return setState({ ok: false, message: `Legenda acima de ${dest.captionMax} caracteres.` });
-    const when = now ? "" : String(form.get("when") ?? "");
-    if (!now && !when) return setState({ ok: false, message: "Escolha a data e a hora." });
-    const where = now ? "agora" : `em ${when.replace("T", " às ")} (Brasília)`;
-    if (!confirm(`Publicar ${where} em: ${dest.label}? O post fica público no horário.`)) return;
+    const when = effMode === "at" ? String(form.get("when") ?? "") : "";
+    if (effMode === "at" && !when) return setState({ ok: false, message: "Escolha a data e a hora." });
+    if (effMode !== "hold") {
+      const where = effMode === "now" ? "agora" : `em ${when.replace("T", " às ")} (Brasília)`;
+      if (!confirm(`Publicar ${where} em: ${dest.label}? O post fica público no horário.`)) return;
+    }
+    const packageId = String(form.get("package_id") ?? "");
 
     try {
       // 1) Upload (um diretório novo por publicação; nada é sobrescrito).
@@ -77,6 +90,8 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
         doc_title: String(form.get("doc_title") ?? ""),
         media: paths,
         cover: coverPath,
+        mode: effMode,
+        package_id: packageId || undefined,
         when: when || undefined,
       });
       setState(r);
@@ -102,15 +117,25 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
         ))}
       </select>
 
+      <label className="form__label" htmlFor="c-package">Pacote</label>
+      <select id="c-package" name="package_id" className="input" defaultValue="">
+        <option value="">Novo pacote (com o nome da campanha abaixo)</option>
+        {packages.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+      </select>
+
       <label className="form__label" htmlFor="c-campaign">Campanha</label>
       <input id="c-campaign" name="campaign" className="input" required maxLength={80} placeholder="Ex.: Cyber Assessment · Dia 2" />
 
+      {!textOnly && (
+        <>
       <label className="form__label" htmlFor="c-files">
         {dest.max > 1 ? `Arquivos (${dest.min} a ${dest.max}, na ordem dos cards)` : "Arquivo"} · {dest.exts.map((x) => `.${x}`).join(", ")} · até {dest.maxMb} MB
       </label>
       <input id="c-files" type="file" className="input" accept={dest.accept} multiple={dest.max > 1} required
         onChange={(e) => setFiles([...(e.target.files ?? [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR", { numeric: true })))} />
       {files.length > 1 && <p className="section-hint">Ordem: {files.map((f) => f.name).join(" → ")}</p>}
+        </>
+      )}
       {dest.cover && (
         <>
           <label className="form__label" htmlFor="c-cover">
@@ -133,7 +158,7 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
       <label className="form__label" htmlFor="c-caption">Legenda · {captionLength(dest, caption)}/{dest.captionMax}{dest.channel === "linkedin" ? " (hashtags e símbolos contam a mais)" : ""}</label>
       <textarea id="c-caption" name="caption" className="input textarea" rows={10} required maxLength={dest.captionMax}
         value={caption} onChange={(e) => setCaption(e.target.value)}
-        placeholder={dest.channel === "linkedin" ? "Texto do post. #Hashtags continuam clicáveis." : "Legenda do post, com as #hashtags no fim."} />
+        placeholder={dest.channel === "linkedin" ? "Texto do post. #Hashtags continuam clicáveis." : dest.channel === "whatsapp" ? "Mensagem do grupo, com o link (o WhatsApp monta a prévia)." : "Legenda do post, com as #hashtags no fim."} />
 
       {dest.firstComment && (
         <>
@@ -144,15 +169,22 @@ export function CampaignForm({ available }: { available: Record<DestinationKey, 
 
       <fieldset className="form" style={{ border: 0, padding: 0, margin: 0 }}>
         <legend className="form__label">Quando</legend>
-        <label><input type="radio" name="quando" checked={now} onChange={() => setNow(true)} /> Publicar agora</label>
-        <label><input type="radio" name="quando" checked={!now} onChange={() => setNow(false)} /> Agendar (horário de Brasília)</label>
-        {!now && <input name="when" type="datetime-local" className="input" required aria-label="Data e hora (Brasília)" />}
+        <label><input type="radio" name="quando" checked={effMode === "hold"} onChange={() => setMode("hold")} /> Deixar pronto (disparo depois, na Central)</label>
+        {dest.channel !== "whatsapp" && (
+          <>
+            <label><input type="radio" name="quando" checked={effMode === "now"} onChange={() => setMode("now")} /> Publicar agora</label>
+            <label><input type="radio" name="quando" checked={effMode === "at"} onChange={() => setMode("at")} /> Agendar (horário de Brasília)</label>
+          </>
+        )}
+        {effMode === "at" && <input name="when" type="datetime-local" className="input" required aria-label="Data e hora (Brasília)" />}
       </fieldset>
 
       <div className="review-actions">
         <button type="submit" className="button button--primary" disabled={busy !== null || !available[destKey] || Boolean(fileError)}>
-          {busy ? <Upload className="icon" size={16} aria-hidden="true" /> : now ? <Send className="icon" size={16} aria-hidden="true" /> : <CalendarClock className="icon" size={16} aria-hidden="true" />}
-          {busy ?? (now ? "Enviar e publicar" : "Enviar e agendar")}
+          {busy ? <Upload className="icon" size={16} aria-hidden="true" />
+            : effMode === "hold" ? <PackageCheck className="icon" size={16} aria-hidden="true" />
+            : effMode === "now" ? <Send className="icon" size={16} aria-hidden="true" /> : <CalendarClock className="icon" size={16} aria-hidden="true" />}
+          {busy ?? (effMode === "hold" ? (textOnly ? "Salvar como pronto" : "Enviar e deixar pronto") : effMode === "now" ? "Enviar e publicar" : "Enviar e agendar")}
         </button>
         {state.message && <p className={state.ok ? "form__ok" : "form__error"} role={state.ok ? "status" : "alert"}>{state.message}</p>}
       </div>
