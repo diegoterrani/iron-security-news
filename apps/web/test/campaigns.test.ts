@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  COVER_PATH_RE, DESTINATIONS, ITEM_STATE_LABEL, captionLength, itemState, mediaPublicUrl, checkCover, coverStorageName, linkedinCaptionLength, MEDIA_PATH_RE, brasiliaToIso, checkFiles, destinationLabel, isDestinationKey, storageName,
+  COVER_PATH_RE, DESTINATIONS, ITEM_STATE_LABEL, captionLength, captionMaxFor, itemState, mediaPublicUrl, checkCover, coverStorageName, linkedinCaptionLength, MEDIA_PATH_RE, brasiliaToIso, checkFiles, destinationLabel, isDestinationKey, storageName,
 } from "../lib/admin/campaigns";
 
 const MB = 1024 * 1024;
@@ -73,13 +73,16 @@ describe("campanhas: tamanho da legenda no LinkedIn", () => {
 });
 
 describe("central de publicação", () => {
-  it("WhatsApp é destino só de texto, sem arquivo nem capa", () => {
+  it("WhatsApp é destino de texto, sem arquivo, com imagem de capa opcional (texto até 1.024 com imagem)", () => {
     const wa = DESTINATIONS.wa_group;
     expect(wa.channel).toBe("whatsapp");
     expect(wa.format).toBe("text");
     expect(wa.max).toBe(0);
-    expect(wa.cover).toBe(false);
+    expect(wa.cover).toBe(true);
     expect(wa.captionMax).toBe(1500);
+    expect(captionMaxFor("whatsapp", false)).toBe(1500);
+    expect(captionMaxFor("whatsapp", true)).toBe(1024);
+    expect(captionMaxFor("instagram", true)).toBe(2200);
     expect(checkFiles(wa, [])).toBeNull();
     expect(destinationLabel("whatsapp", "default", "text")).toBe(wa.label);
   });

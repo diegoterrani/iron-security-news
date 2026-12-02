@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic";
  * Corpo (assinado como os demais):
  *   {}                                              → vídeo MP4 numa pasta nova (campanhas/auto/<uuid>/video.mp4)
  *   { kind: "cover", folder: "<uuid>", ext: "png" } → capa do Reels na pasta do vídeo (…/<uuid>/cover.png)
+ *   { kind: "cover", ext: "jpg" }                    → imagem do WhatsApp numa pasta nova (…/<novo uuid>/cover.jpg)
  */
 export async function POST(request: Request) {
   const started = Date.now();

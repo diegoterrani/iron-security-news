@@ -1,11 +1,13 @@
 import type { Pool } from "../db";
+import { publicUrl } from "../render/storage";
 
 /**
  * Envio ao grupo do WhatsApp. O executor só prepara: pega o próximo pedido, monta a mensagem e registra o
  * resultado. Dois tipos de pedido na mesma fila:
  *   - story do blog (painel, review_publish_whatsapp): capa + legenda montadas aqui;
- *   - texto pronto com horário (automação do Plantão Cyber, automation_whatsapp_group_create): só texto,
- *     o WhatsApp monta a prévia do link. Só sai quando send_after já passou. Quem envia é infra/vps/whatsapp-relay.sh, na VPS, pelo
+ *   - texto pronto com horário (automação do Plantão Cyber, automation_whatsapp_group_create, ou item da
+ *     Central de publicação): o texto vai como está; se o item tiver imagem de capa (whatsapp_posts.image,
+ *     caminho no bucket media), ela vai junto como --media. Sem imagem, o WhatsApp monta a prévia do link. Só sai quando send_after já passou. Quem envia é infra/vps/whatsapp-relay.sh, na VPS, pelo
  * gateway do OpenClaw (que só escuta em loopback e o container não alcança).
  */
 
@@ -47,7 +49,7 @@ export function whatsappCaption(p: { title: string; tldr: string; url: string })
  * Só pega pedidos cujo send_after já passou (os da automação podem estar agendados para mais tarde).
  * Texto pronto vai como está. Story sem capa, artigo ou link falha com o motivo e o próximo é tentado.
  */
-export async function claimWhatsappJob(pool: Pool): Promise<WhatsappJob | null> {
+export async function claimWhatsappJob(pool: Pool, supabaseUrl?: string): Promise<WhatsappJob | null> {
   await pool.query(
     `update whatsapp_posts set status = 'failed',
             last_error = 'envio interrompido; confira o grupo antes de tentar de novo'
@@ -55,18 +57,28 @@ export async function claimWhatsappJob(pool: Pool): Promise<WhatsappJob | null> 
     [STALE_SENDING_MINUTES],
   );
   for (;;) {
-    const { rows: [row] } = await pool.query<{ id: string; story_id: string | null; lang: string; body: string | null }>(
+    const { rows: [row] } = await pool.query<{
+      id: string; story_id: string | null; lang: string; body: string | null; image: string | null;
+    }>(
       `update whatsapp_posts set status = 'sending', claimed_at = now(), attempts = attempts + 1
         where id = (select id from whatsapp_posts where status = 'pending' and send_after <= now()
                      order by send_after, requested_at limit 1 for update skip locked)
-       returning id, story_id, lang, body`,
+       returning id, story_id, lang, body, image`,
     );
     if (!row) return null;
     if (row.body !== null) {
       const text = row.body.trim();
-      if (text) return { id: row.id, storyId: null, caption: text, mediaUrl: null };
-      await failWhatsappJob(pool, row.id, "mensagem vazia");
-      continue;
+      if (!text) {
+        await failWhatsappJob(pool, row.id, "mensagem vazia");
+        continue;
+      }
+      if (!row.image) return { id: row.id, storyId: null, caption: text, mediaUrl: null };
+      // O banco já valida o caminho (whatsapp_posts_image_check); aqui só não mandamos sem saber a URL.
+      if (!supabaseUrl) {
+        await failWhatsappJob(pool, row.id, "SUPABASE_URL ausente no executor: não dá para montar a URL da imagem");
+        continue;
+      }
+      return { id: row.id, storyId: null, caption: text, mediaUrl: publicUrl({ supabaseUrl, serviceKey: "" }, row.image) };
     }
     if (!row.story_id) {
       await failWhatsappJob(pool, row.id, "pedido sem story e sem texto");

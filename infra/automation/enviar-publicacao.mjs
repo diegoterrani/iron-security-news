@@ -2,7 +2,8 @@
 /**
  * Põe criativos aprovados na Central de publicação do News como itens PRONTOS (não publica: o disparo é
  * só pelo painel). Sobe o vídeo uma vez, a capa (opcional) na mesma pasta, e cadastra cada destino no
- * mesmo pacote. Só Node 22 (fetch, crypto, fs): nenhuma dependência.
+ * mesmo pacote. A mesma capa serve de capa do Reels e de imagem da mensagem do WhatsApp ("use_cover" no
+ * item wa_group; com imagem o texto do WhatsApp vai até 1.024 caracteres). Só Node 22 (fetch, crypto, fs): nenhuma dependência.
  *
  * Uso:
  *   NEWS_AUTOMATION_URL=https://news.iron-security.com AUTOMATION_TOKEN=... AUTOMATION_HMAC_SECRET=... \
@@ -14,7 +15,8 @@
  *     "items": [
  *       { "destination": "ig_reel", "caption_file": "ig.txt", "dedupe_key": "breakdown-n1-ig", "use_cover": true },
  *       { "destination": "li_member_video", "caption_file": "li.txt", "first_comment_file": "li-comentario.txt",
- *         "dedupe_key": "breakdown-n1-li" } ] }
+ *         "dedupe_key": "breakdown-n1-li" },
+ *       { "destination": "wa_group", "caption_file": "wa.txt", "dedupe_key": "breakdown-n1-wa", "use_cover": true } ] }
  *
  * Saída (stdout, JSON): [{ destination, id, package_id, status, duplicate }]. Nunca imprime token, segredo,
  * URL assinada nem os textos.
@@ -35,7 +37,9 @@ export function parseManifest(m) {
     if (!DESTINATIONS.has(it.destination)) throw new Error(`destino inválido: ${it.destination}`);
     if (!it.caption_file || !it.dedupe_key) throw new Error(`item ${it.destination} sem caption_file ou dedupe_key`);
     if (it.destination !== "wa_group" && !m.video) throw new Error(`item ${it.destination} precisa do vídeo`);
-    if (it.use_cover && (!m.cover || it.destination !== "ig_reel")) throw new Error("capa só no ig_reel e com \"cover\" no manifesto");
+    if (it.use_cover && (!m.cover || !["ig_reel", "wa_group"].includes(it.destination))) {
+      throw new Error("capa só no ig_reel e no wa_group, e com \"cover\" no manifesto");
+    }
   }
   if (m.cover && !/\.(png|jpe?g)$/i.test(m.cover)) throw new Error("capa precisa ser PNG ou JPEG");
   return m;
@@ -71,16 +75,17 @@ export async function run(argv, env = process.env, fetchImpl = fetch) {
     const up = await api("/api/automation/v1/uploads", {});
     await putSigned(fetchImpl, up.signed_url, "video/mp4", await readFile(file), "do vídeo");
     mediaPath = up.path;
-    if (m.cover && m.items.some((it) => it.use_cover)) {
-      const cfile = resolve(dir, m.cover);
-      const csize = (await stat(cfile)).size;
-      if (csize <= 0 || csize > MAX_COVER_BYTES) throw new Error("capa vazia ou acima de 8 MB");
-      const ext = /\.png$/i.test(cfile) ? "png" : "jpg";
-      const folder = mediaPath.split("/")[2];
-      const cu = await api("/api/automation/v1/uploads", { kind: "cover", folder, ext });
-      await putSigned(fetchImpl, cu.signed_url, ext === "png" ? "image/png" : "image/jpeg", await readFile(cfile), "da capa");
-      coverPath = cu.path;
-    }
+  }
+  if (m.cover && m.items.some((it) => it.use_cover)) {
+    const cfile = resolve(dir, m.cover);
+    const csize = (await stat(cfile)).size;
+    if (csize <= 0 || csize > MAX_COVER_BYTES) throw new Error("capa vazia ou acima de 8 MB");
+    const ext = /\.png$/i.test(cfile) ? "png" : "jpg";
+    // Com vídeo, a capa vai na pasta dele (regra do Reels); só WhatsApp, o servidor cria uma pasta nova.
+    const req = mediaPath ? { kind: "cover", folder: mediaPath.split("/")[2], ext } : { kind: "cover", ext };
+    const cu = await api("/api/automation/v1/uploads", req);
+    await putSigned(fetchImpl, cu.signed_url, ext === "png" ? "image/png" : "image/jpeg", await readFile(cfile), "da capa");
+    coverPath = cu.path;
   }
 
   const out = [];
