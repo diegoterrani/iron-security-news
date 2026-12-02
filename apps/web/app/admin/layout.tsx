@@ -24,7 +24,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     items: [
       { label: "Fila de revisão", icon: Inbox, href: "/admin" },
       { label: "Nova notícia", icon: FilePlus2, href: "/admin/nova" },
-      { label: "Campanhas", icon: Megaphone, href: "/admin/campanhas" },
+      { label: "Publicações", icon: Megaphone, href: "/admin/campanhas" },
       { label: "Publicadas", icon: CheckCheck },
     ],
   },
