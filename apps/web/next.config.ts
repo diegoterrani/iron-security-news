@@ -8,6 +8,8 @@ const csp = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: ${supabaseUrl}`.trim(),
+  // Prévia dos vídeos das campanhas (bucket público do Supabase) no admin.
+  `media-src 'self' ${supabaseUrl}`.trim(),
   `connect-src 'self' ${supabaseUrl} ${supabaseUrl.replace("https://", "wss://")}`.trim(),
   "font-src 'self'",
   "frame-ancestors 'none'",

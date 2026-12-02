@@ -14,10 +14,12 @@ import { createCampaignPost, type CampaignActionState } from "./actions";
  */
 type Mode = "hold" | "now" | "at";
 
-export function CampaignForm({ available, packages }: {
+export function CampaignForm({ available, packages, onDone }: {
   available: Record<DestinationKey, boolean>;
   /** Pacotes recentes para juntar a peça (ex.: o Reels e o post do LinkedIn do mesmo episódio). */
   packages: { id: string; title: string }[];
+  /** Chamado depois de salvar com sucesso (o diálogo fecha). */
+  onDone?: (message: string) => void;
 }) {
   const firstAvailable = DESTINATION_KEYS.find((k) => available[k]) ?? "ig_reel";
   const [destKey, setDestKey] = useState<DestinationKey>(firstAvailable);
@@ -100,6 +102,7 @@ export function CampaignForm({ available, packages }: {
         setCover(null);
         setCaption("");
         formRef.current?.reset();
+        onDone?.(r.message ?? "Salvo.");
       }
     } catch (err) {
       setState({ ok: false, message: `Erro inesperado: ${(err as Error).message}` });
