@@ -58,7 +58,7 @@ const STUCK_MINUTES = 30;
 const MAX_RATE_LIMIT_RETRIES = 3;
 export const MEDIA_PATH_RE = /^campanhas\/(?:auto\/)?[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(mp4|jpg|jpeg|png|pdf)$/;
 /** Capa do Reels: imagem enviada pelo painel (mesma regra do banco, campaign_posts_cover_check). */
-export const COVER_PATH_RE = /^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(jpg|jpeg|png)$/;
+export const COVER_PATH_RE = /^campanhas\/(?:auto\/)?[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(jpg|jpeg|png)$/;
 const MAX_DOWNLOAD = 500 * 1024 * 1024;
 const NETWORK: Record<CampaignPost["channel"], string> = { instagram: "Instagram", linkedin: "LinkedIn" };
 

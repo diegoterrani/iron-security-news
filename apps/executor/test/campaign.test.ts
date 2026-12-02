@@ -1,6 +1,6 @@
 import { encryptToken } from "@ironnews/shared";
 import { describe, expect, it, vi } from "vitest";
-import { MEDIA_PATH_RE, pngSize, publishDueCampaignPosts, type CampaignPost } from "../src/publish/campaign";
+import { COVER_PATH_RE, MEDIA_PATH_RE, pngSize, publishDueCampaignPosts, type CampaignPost } from "../src/publish/campaign";
 import { publishReel } from "../src/publish/instagram-api";
 import { campaignCommentary, createComment, uploadDocument, uploadVideo } from "../src/publish/linkedin-api";
 
@@ -158,6 +158,11 @@ describe("caminhos e PNG", () => {
     expect(MEDIA_PATH_RE.test("campanhas/outro/0b6f4c1e-1111-4a2b-9c3d-123456789abc/video.mp4")).toBe(false);
     expect(MEDIA_PATH_RE.test("stories/0b6f4c1e-1111-4a2b-9c3d-123456789abc/a.mp4")).toBe(false);
     expect(MEDIA_PATH_RE.test("campanhas/0b6f4c1e-1111-4a2b-9c3d-123456789abc/a.exe")).toBe(false);
+    // Capa do Reels: do painel ou da automação da Central (mesma regra do banco).
+    expect(COVER_PATH_RE.test("campanhas/auto/0b6f4c1e-1111-4a2b-9c3d-123456789abc/cover.png")).toBe(true);
+    expect(COVER_PATH_RE.test("campanhas/0b6f4c1e-1111-4a2b-9c3d-123456789abc/capa-x.jpg")).toBe(true);
+    expect(COVER_PATH_RE.test("campanhas/auto/0b6f4c1e-1111-4a2b-9c3d-123456789abc/video.mp4")).toBe(false);
+    expect(COVER_PATH_RE.test("campanhas/outro/0b6f4c1e-1111-4a2b-9c3d-123456789abc/cover.png")).toBe(false);
   });
   it("lê largura e altura do cabeçalho PNG", () => {
     const png = Buffer.alloc(24);

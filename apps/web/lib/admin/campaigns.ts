@@ -142,7 +142,7 @@ export const WHATSAPP_STATUS_LABEL: Record<string, string> = {
 
 /** URL pública de um arquivo da campanha (bucket público `media`), para prévia da capa e da mídia. */
 export function mediaPublicUrl(supabaseUrl: string, path: string): string | null {
-  if (!/^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(mp4|jpg|jpeg|png|pdf)$/.test(path)) return null;
+  if (!/^campanhas\/(?:auto\/)?[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(mp4|jpg|jpeg|png|pdf)$/.test(path)) return null;
   return `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/media/${path}`;
 }
 

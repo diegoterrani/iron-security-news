@@ -1,15 +1,18 @@
 import { auditAgentCall, type AuditOutcome } from "@/lib/agent/audit";
 import { requireAutomation } from "@/lib/automation/auth";
-import { MAX_BODY_BYTES, MEDIA_BUCKET, newAutomationMediaPath } from "@/lib/automation/linkedin-video";
+import { MAX_BODY_BYTES, MEDIA_BUCKET } from "@/lib/automation/linkedin-video";
+import { automationUploadPath, uploadRequestSchema } from "@/lib/automation/publications";
 
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/automation/v1/uploads — reserva um caminho para 1 vídeo MP4 e devolve uma URL de upload
- * assinada do Storage (vale 2 h, uso único, sem sobrescrever). O MP4 vai direto do cliente ao Storage,
- * porque a função da Vercel não aceita corpos grandes.
+ * POST /api/automation/v1/uploads — reserva um caminho e devolve uma URL de upload assinada do Storage
+ * (vale 2 h, uso único, sem sobrescrever). O arquivo vai direto do cliente ao Storage, porque a função da
+ * Vercel não aceita corpos grandes.
  *   200 { ok: true, data: { path, signed_url } }
- * Corpo: "{}" (assinado como os demais).
+ * Corpo (assinado como os demais):
+ *   {}                                              → vídeo MP4 numa pasta nova (campanhas/auto/<uuid>/video.mp4)
+ *   { kind: "cover", folder: "<uuid>", ext: "png" } → capa do Reels na pasta do vídeo (…/<uuid>/cover.png)
  */
 export async function POST(request: Request) {
   const started = Date.now();
@@ -22,7 +25,14 @@ export async function POST(request: Request) {
 
   let outcome: AuditOutcome = "error";
   let errorMsg: string | undefined;
-  const path = newAutomationMediaPath();
+  let req;
+  try {
+    req = uploadRequestSchema.parse(JSON.parse(bodyText || "{}"));
+  } catch {
+    await auditAgentCall(db, { tool: "automation.upload", sender: null, actor, args: null, outcome: "invalid", error: "corpo inválido", durationMs: Date.now() - started });
+    return Response.json({ ok: false, error: "Argumentos inválidos" }, { status: 400 });
+  }
+  const path = automationUploadPath(req);
   const respond = async (status: number, body: Record<string, unknown>) => {
     await auditAgentCall(db, { tool: "automation.upload", sender: null, actor, args: { path }, outcome, error: errorMsg, durationMs: Date.now() - started });
     return Response.json(body, { status });
