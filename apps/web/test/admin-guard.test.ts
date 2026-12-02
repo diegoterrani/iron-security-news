@@ -25,3 +25,15 @@ describe("adminRedirect (§7.1: login + MFA obrigatório)", () => {
     expect(adminRedirect({ path: "/admin/login-falso", loggedIn: false, aal: null })).toBe("/admin/login");
   });
 });
+
+describe("adminRedirect: handoff da Academy", () => {
+  it("deixa a página de handoff abrir sem sessão e com sessão sem MFA", () => {
+    expect(adminRedirect({ path: "/admin/auth/handoff", loggedIn: false, aal: null })).toBeNull();
+    expect(adminRedirect({ path: "/admin/auth/handoff/confirm", loggedIn: false, aal: null })).toBeNull();
+    expect(adminRedirect({ path: "/admin/auth/handoff", loggedIn: true, aal: "aal1" })).toBeNull();
+  });
+
+  it("depois do handoff (aal1) o resto do painel continua exigindo MFA", () => {
+    expect(adminRedirect({ path: "/admin", loggedIn: true, aal: "aal1" })).toBe("/admin/mfa");
+  });
+});

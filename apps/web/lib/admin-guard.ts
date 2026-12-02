@@ -1,5 +1,5 @@
 /** Rotas do painel acessíveis sem sessão. */
-export const PUBLIC_ADMIN_PATHS = ["/admin/login", "/admin/auth/callback"];
+export const PUBLIC_ADMIN_PATHS = ["/admin/login", "/admin/auth/callback", "/admin/auth/handoff"];
 
 export type GuardInput = { path: string; loggedIn: boolean; aal: "aal1" | "aal2" | null };
 
