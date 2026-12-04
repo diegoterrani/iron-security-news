@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Envia ao grupo do WhatsApp as stories pedidas no painel (review_publish_whatsapp) e os textos prontos
-# agendados pela automação do Plantão Cyber (automation_whatsapp_group_create; só texto, sem --media).
+# agendados pela automação ou pela Central de publicação (texto, com --media quando o item tem imagem de capa).
 # Roda como root, pelo timer systemd ironnews-whatsapp-relay (instalado por whatsapp-relay-install.sh).
 #
 # Por que fora do container: o gateway do OpenClaw (dono da sessão do WhatsApp) só escuta em loopback
@@ -27,7 +27,7 @@ for _ in 1 2 3 4 5; do
   [[ -n "$id" ]] || exit 0
   caption="$(jq -r '.caption' <<<"$job")"
   media="$(jq -r '.mediaUrl // empty' <<<"$job")"
-  # Só story do blog leva imagem; texto pronto vai sem --media (o WhatsApp monta a prévia do link).
+  # Story do blog e item com imagem de capa levam --media; texto sem imagem vai só texto (o WhatsApp monta a prévia do link).
   media_args=()
   [[ -n "$media" ]] && media_args=(--media "$media")
 

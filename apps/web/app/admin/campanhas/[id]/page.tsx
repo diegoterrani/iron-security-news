@@ -102,9 +102,10 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
 
             {cover && (
               <section className="panel" aria-labelledby="d-capa">
-                <h2 id="d-capa" className="section-title">Capa</h2>
+                <h2 id="d-capa" className="section-title">{p.channel === "whatsapp" ? "Imagem da mensagem" : "Capa"}</h2>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={cover} alt="Capa do Reels" loading="lazy" style={{ display: "block", width: 200, height: "auto", marginTop: 12 }} />
+                <img src={cover} alt={p.channel === "whatsapp" ? "Imagem que vai com a mensagem no grupo" : "Capa do Reels"} loading="lazy"
+                  style={{ display: "block", width: p.channel === "whatsapp" ? 320 : 200, maxWidth: "100%", height: "auto", marginTop: 12 }} />
                 <p className="section-hint">{fileName(p.cover!)}</p>
               </section>
             )}
@@ -121,7 +122,7 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
               )}
               {isAdmin && state === "ready" && (
                 <div style={{ marginTop: 14 }}>
-                  <ItemEditForm id={p.id} channel={p.channel} caption={p.caption} firstComment={p.first_comment} docTitle={p.doc_title} />
+                  <ItemEditForm id={p.id} channel={p.channel} caption={p.caption} firstComment={p.first_comment} docTitle={p.doc_title} hasCover={Boolean(p.cover)} />
                 </div>
               )}
             </section>

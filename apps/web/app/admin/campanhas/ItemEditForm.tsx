@@ -1,30 +1,31 @@
 "use client";
 import { useActionState, useState } from "react";
 import { Save } from "lucide-react";
-import { linkedinCaptionLength, type CampaignChannel } from "@/lib/admin/campaigns";
+import { captionMaxFor, linkedinCaptionLength, type CampaignChannel } from "@/lib/admin/campaigns";
 import { updateItem, type CampaignActionState } from "./actions";
 
-const MAX: Record<CampaignChannel, number> = { instagram: 2200, linkedin: 3000, whatsapp: 1500 };
-
 /** Edita texto, 1º comentário e título de um item Pronto (depois do disparo o texto fica travado no banco). */
-export function ItemEditForm({ id, channel, caption, firstComment, docTitle }: {
+export function ItemEditForm({ id, channel, caption, firstComment, docTitle, hasCover = false }: {
   id: string;
   channel: CampaignChannel;
   caption: string;
   firstComment: string | null;
   docTitle: string | null;
+  /** Com capa/imagem o WhatsApp aceita até 1.024 caracteres. */
+  hasCover?: boolean;
 }) {
   const [state, action, pending] = useActionState<CampaignActionState, FormData>(updateItem, {});
   const [text, setText] = useState(caption);
   // Mesma contagem da criação: no LinkedIn conta o texto escapado.
   const len = channel === "linkedin" ? linkedinCaptionLength(text.trim()) : text.trim().length;
-  const max = MAX[channel];
+  const max = captionMaxFor(channel, hasCover);
   return (
     <details>
       <summary className="section-hint">Editar texto</summary>
       <form action={action} className="form">
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="channel" value={channel} />
+        <input type="hidden" name="has_cover" value={hasCover ? "1" : "0"} />
         {docTitle !== null && (
           <>
             <label className="form__label" htmlFor={`t-${id}`}>Título do documento</label>

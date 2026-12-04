@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getViewer, rpcErrorMessage } from "@/lib/admin/data";
 import {
-  COVER_PATH_RE, DESTINATIONS, MEDIA_PATH_RE, type Destination, brasiliaToIso, captionLength, destinationLabel, extOf, isDestinationKey, linkedinCaptionLength,
+  COVER_PATH_RE, DESTINATIONS, MEDIA_PATH_RE, type Destination, brasiliaToIso, captionLength, captionMaxFor, destinationLabel, extOf, isDestinationKey, linkedinCaptionLength,
 } from "@/lib/admin/campaigns";
 import { createClient } from "@/lib/supabase/server";
 
@@ -39,14 +39,16 @@ export async function createCampaignPost(raw: unknown): Promise<CampaignActionSt
   const dest: Destination = DESTINATIONS[d.destination as keyof typeof DESTINATIONS];
   // No LinkedIn conta o texto já escapado (cada #hashtag e símbolo reservado ocupa mais), senão a
   // publicação agendada falharia na hora marcada.
-  if (captionLength(dest, d.caption) > dest.captionMax) {
-    return { ok: false, message: `Legenda com até ${dest.captionMax} caracteres${dest.channel === "linkedin" ? " no LinkedIn (hashtags e símbolos contam a mais)" : ""}.` };
+  const captionMax = captionMaxFor(dest.channel, Boolean(d.cover));
+  if (captionLength(dest, d.caption) > captionMax) {
+    return { ok: false, message: `Legenda com até ${captionMax} caracteres${dest.channel === "whatsapp" && d.cover ? " no WhatsApp com imagem" : ""}${dest.channel === "linkedin" ? " no LinkedIn (hashtags e símbolos contam a mais)" : ""}.` };
   }
   if (d.media.length < dest.min || d.media.length > dest.max) return { ok: false, message: "Quantidade de arquivos errada para este destino." };
   if (d.media.some((m) => !dest.exts.includes(extOf(m)))) return { ok: false, message: "Arquivo não serve para este destino." };
   // WhatsApp sai só pelo botão Disparar (confere o teto de envios no banco).
   const hold = d.mode === "hold" || dest.channel === "whatsapp";
-  if (d.cover && (!dest.cover || d.cover.split("/")[1] !== d.media[0]!.split("/")[1])) {
+  // Reels: a capa fica na pasta do vídeo. WhatsApp: a imagem vai sozinha, na pasta dela.
+  if (d.cover && (!dest.cover || (dest.format === "reel" && d.cover.split("/")[1] !== d.media[0]?.split("/")[1]))) {
     return { ok: false, message: "Capa inválida para este destino." };
   }
   if (dest.needsTitle && !d.doc_title) return { ok: false, message: "Dê um título ao documento." };
@@ -170,6 +172,8 @@ const Edit = z.object({
   first_comment: optionalText(1250),
   doc_title: optionalText(200),
   channel: z.enum(["instagram", "linkedin", "whatsapp"]),
+  /** "1" quando o item tem capa/imagem (no WhatsApp o texto encurta para 1.024). */
+  has_cover: z.enum(["0", "1"]).default("0"),
 });
 
 /** Edita o texto de um item Pronto. No LinkedIn mede o texto já escapado, como na criação. */
@@ -177,7 +181,7 @@ export async function updateItem(_prev: CampaignActionState, form: FormData): Pr
   const parsed = Edit.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Dados inválidos." };
   const d = parsed.data;
-  const max = d.channel === "instagram" ? 2200 : d.channel === "whatsapp" ? 1500 : 3000;
+  const max = captionMaxFor(d.channel, d.has_cover === "1");
   const len = d.channel === "linkedin" ? linkedinCaptionLength(d.caption) : d.caption.length;
   if (len > max) return { ok: false, message: `Texto com até ${max} caracteres${d.channel === "linkedin" ? " no LinkedIn (hashtags e símbolos contam a mais)" : ""}.` };
   const supabase = await createClient();

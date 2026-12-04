@@ -20,7 +20,7 @@ export interface Destination {
   /** LinkedIn: 1º comentário (link) e título da mídia. */
   firstComment: boolean;
   needsTitle: boolean;
-  /** Instagram Reels: aceita capa própria (JPEG/PNG). */
+  /** Aceita capa própria (JPEG/PNG): no Reels é a capa do vídeo; no WhatsApp, a imagem que vai com a mensagem. */
   cover: boolean;
 }
 
@@ -41,8 +41,8 @@ export const DESTINATIONS = {
   li_org_image: { ...li("organization"), label: "LinkedIn página IRON · Imagem", format: "image", ...IMG, min: 1, max: 1, maxMb: 8, needsTitle: false },
   // Só texto (o link gera a prévia no WhatsApp); entra sempre como Pronto e sai pelo botão Disparar.
   wa_group: {
-    label: "WhatsApp · Grupo (texto)", channel: "whatsapp", target: "default", format: "text", exts: [] as string[], accept: "",
-    min: 0, max: 0, maxMb: 0, captionMax: 1500, firstComment: false, needsTitle: false, cover: false,
+    label: "WhatsApp · Grupo (texto + imagem opcional)", channel: "whatsapp", target: "default", format: "text", exts: [] as string[], accept: "",
+    min: 0, max: 0, maxMb: 0, captionMax: 1500, firstComment: false, needsTitle: false, cover: true,
   },
 } satisfies Record<string, Destination>;
 
@@ -57,6 +57,16 @@ export const MEDIA_PATH_RE = /^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.
 /** Capa do Reels: imagem na mesma pasta do vídeo (mesmo padrão do banco, campaign_posts_cover_check). */
 export const COVER_PATH_RE = /^campanhas\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,100}\.(jpg|jpeg|png)$/;
 export const COVER = { exts: IMG.exts, accept: IMG.accept, maxMb: 8 } as const;
+
+/** No WhatsApp a mensagem com imagem vira legenda da imagem, que vai até 1.024 caracteres. */
+export const WHATSAPP_IMAGE_CAPTION_MAX = 1024;
+
+/** Limite do texto conforme o destino e se leva capa/imagem (o banco confere de novo). */
+export function captionMaxFor(channel: CampaignChannel, hasCover: boolean): number {
+  if (channel === "instagram") return 2200;
+  if (channel === "whatsapp") return hasCover ? WHATSAPP_IMAGE_CAPTION_MAX : 1500;
+  return 3000;
+}
 
 /** Nome da capa no Storage: fica ao lado do vídeo, com prefixo "capa-" para não colidir com ele. */
 export const coverStorageName = (original: string) => `capa-${storageName(0, original).slice(3)}`;

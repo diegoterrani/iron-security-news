@@ -3,8 +3,9 @@
  * O banco repete todas (automation_publication_create); aqui é para dar erro claro antes da chamada.
  * Nada aqui publica: o item fica Pronto e só sai pelo Disparar do painel (admin + MFA).
  */
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { linkedinCaptionLength } from "../admin/campaigns";
+import { captionMaxFor, linkedinCaptionLength } from "../admin/campaigns";
 import { DEDUPE_KEY_RE, newAutomationMediaPath } from "./linkedin-video";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -13,18 +14,19 @@ export const AUTOMATION_COVER_RE = /^campanhas\/auto\/([0-9a-f-]{36})\/cover\.(j
 
 /**
  * Pedido de upload. Corpo vazio ("{}") = vídeo numa pasta nova (contrato antigo, usado pelo Plantão).
- * Capa = mesma pasta do vídeo já reservado, com extensão fixa: o cliente nunca escolhe o nome do arquivo.
+ * Capa com `folder` = na pasta do vídeo já reservado (Reels). Capa sem `folder` = pasta nova, para a imagem
+ * do WhatsApp quando o pacote não tem vídeo. Extensão fixa: o cliente nunca escolhe o nome do arquivo.
  */
 export const uploadRequestSchema = z.union([
   z.object({ kind: z.literal("video").optional() }).strict(),
-  z.object({ kind: z.literal("cover"), folder: z.string().regex(UUID_RE, "pasta inválida"), ext: z.enum(["jpg", "png"]) }).strict(),
+  z.object({ kind: z.literal("cover"), folder: z.string().regex(UUID_RE, "pasta inválida").optional(), ext: z.enum(["jpg", "png"]) }).strict(),
 ]);
 export type UploadRequest = z.output<typeof uploadRequestSchema>;
 
 /** Caminho gerado só pelo servidor, dentro de campanhas/auto/. */
-export function automationUploadPath(req: UploadRequest): string {
-  if ("folder" in req) {
-    const path = `campanhas/auto/${req.folder}/cover.${req.ext}`;
+export function automationUploadPath(req: UploadRequest, newUuid: () => string = randomUUID): string {
+  if (req.kind === "cover") {
+    const path = `campanhas/auto/${(req.folder ?? newUuid()).toLowerCase()}/cover.${req.ext}`;
     if (!AUTOMATION_COVER_RE.test(path)) throw new Error("caminho inválido");
     return path;
   }
@@ -33,7 +35,6 @@ export function automationUploadPath(req: UploadRequest): string {
 
 const trimmed = (min: number, max: number) => z.string().transform((s) => s.trim()).pipe(z.string().min(min).max(max));
 const KEY = z.string().regex(DEDUPE_KEY_RE, "a-z, 0-9, ponto, _ e -, 3 a 80");
-const MAX_CAPTION = { instagram: 2200, linkedin: 3000, whatsapp: 1500 } as const;
 
 export const publicationSchema = z.object({
   package_key: KEY,
@@ -50,13 +51,16 @@ export const publicationSchema = z.object({
 }).strict().superRefine((v, ctx) => {
   const d = AUTOMATION_DESTINATIONS[v.destination];
   const len = d.channel === "linkedin" ? linkedinCaptionLength(v.caption) : v.caption.length;
-  if (len > MAX_CAPTION[d.channel]) {
-    ctx.addIssue({ code: "custom", path: ["caption"], message: `texto acima de ${MAX_CAPTION[d.channel]} caracteres neste destino` });
+  // WhatsApp com imagem: o texto vira legenda da imagem (até 1.024).
+  const max = captionMaxFor(d.channel, Boolean(v.cover_path));
+  if (len > max) {
+    ctx.addIssue({ code: "custom", path: ["caption"], message: `texto acima de ${max} caracteres neste destino${d.channel === "whatsapp" && v.cover_path ? " (com imagem)" : ""}` });
   }
-  if (d.format === "text" && (v.media_path || v.cover_path)) ctx.addIssue({ code: "custom", path: ["media_path"], message: "WhatsApp não leva arquivo" });
+  if (d.format === "text" && v.media_path) ctx.addIssue({ code: "custom", path: ["media_path"], message: "WhatsApp não leva vídeo (a imagem vai em cover_path)" });
   if (d.format !== "text" && !v.media_path) ctx.addIssue({ code: "custom", path: ["media_path"], message: "falta o vídeo" });
-  if (v.cover_path && d.format !== "reel") ctx.addIssue({ code: "custom", path: ["cover_path"], message: "capa só no Reels" });
-  if (v.cover_path && v.media_path && AUTOMATION_COVER_RE.exec(v.cover_path)?.[1] !== AUTOMATION_VIDEO_RE.exec(v.media_path)?.[1]) {
+  if (v.cover_path && d.format === "video") ctx.addIssue({ code: "custom", path: ["cover_path"], message: "capa só no Reels e no WhatsApp" });
+  // Reels: a capa fica na pasta do vídeo. WhatsApp: qualquer capa da automação (pode reaproveitar a do Reels).
+  if (d.format === "reel" && v.cover_path && v.media_path && AUTOMATION_COVER_RE.exec(v.cover_path)?.[1] !== AUTOMATION_VIDEO_RE.exec(v.media_path)?.[1]) {
     ctx.addIssue({ code: "custom", path: ["cover_path"], message: "a capa precisa estar na pasta do vídeo" });
   }
   if (v.first_comment && d.channel !== "linkedin") ctx.addIssue({ code: "custom", path: ["first_comment"], message: "1º comentário só no LinkedIn" });

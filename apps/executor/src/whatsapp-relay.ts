@@ -16,10 +16,11 @@ if (!(cmd === "claim" || ((cmd === "done" || cmd === "fail") && id && UUID.test(
   process.exit(2);
 }
 
-const pool = createPool(loadConfig().DATABASE_URL);
+const config = loadConfig();
+const pool = createPool(config.DATABASE_URL);
 try {
   if (cmd === "claim") {
-    console.log(JSON.stringify((await claimWhatsappJob(pool)) ?? {}));
+    console.log(JSON.stringify((await claimWhatsappJob(pool, config.SUPABASE_URL)) ?? {}));
   } else {
     const ok = cmd === "done"
       ? await completeWhatsappJob(pool, id!, rest[0] || null)

@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from "react";
 import { CalendarClock, PackageCheck, Send, Upload } from "lucide-react";
 import {
-  COVER, DESTINATIONS, DESTINATION_KEYS, captionLength, checkCover, checkFiles, coverStorageName, storageName, type DestinationKey,
+  COVER, DESTINATIONS, DESTINATION_KEYS, WHATSAPP_IMAGE_CAPTION_MAX, captionLength, captionMaxFor, checkCover, checkFiles, coverStorageName, storageName, type DestinationKey,
 } from "@/lib/admin/campaigns";
 import { createClient } from "@/lib/supabase/client";
 import { createCampaignPost, type CampaignActionState } from "./actions";
@@ -33,6 +33,7 @@ export function CampaignForm({ available, packages, onDone }: {
   const formRef = useRef<HTMLFormElement>(null);
   const dest = DESTINATIONS[destKey];
   const textOnly = dest.max === 0;
+  const captionMax = captionMaxFor(dest.channel, Boolean(dest.cover && cover));
   // WhatsApp sempre entra Pronto (o disparo confere o teto de envios).
   const effMode: Mode = dest.channel === "whatsapp" ? "hold" : mode;
   const fileError = useMemo(() => (files.length ? checkFiles(dest, files) : null) ?? (dest.cover ? checkCover(cover) : null), [dest, files, cover]);
@@ -43,7 +44,7 @@ export function CampaignForm({ available, packages, onDone }: {
     const form = new FormData(e.currentTarget);
     const err = checkFiles(dest, files) ?? (dest.cover ? checkCover(cover) : null);
     if (err) return setState({ ok: false, message: err });
-    if (captionLength(dest, caption) > dest.captionMax) return setState({ ok: false, message: `Legenda acima de ${dest.captionMax} caracteres.` });
+    if (captionLength(dest, caption) > captionMax) return setState({ ok: false, message: `Legenda acima de ${captionMax} caracteres.` });
     const when = effMode === "at" ? String(form.get("when") ?? "") : "";
     if (effMode === "at" && !when) return setState({ ok: false, message: "Escolha a data e a hora." });
     if (effMode !== "hold") {
@@ -69,7 +70,7 @@ export function CampaignForm({ available, packages, onDone }: {
         }
         paths.push(path);
       }
-      // Capa do Reels (opcional), na mesma pasta do vídeo.
+      // Capa do Reels (na pasta do vídeo) ou imagem do WhatsApp (pasta própria), opcional.
       let coverPath: string | undefined;
       if (dest.cover && cover) {
         setBusy(`Enviando a capa: ${cover.name}…`);
@@ -142,11 +143,15 @@ export function CampaignForm({ available, packages, onDone }: {
       {dest.cover && (
         <>
           <label className="form__label" htmlFor="c-cover">
-            Capa (opcional) · {COVER.exts.map((x) => `.${x}`).join(", ")} · até {COVER.maxMb} MB · ideal 1080×1920
+            {textOnly ? "Imagem de capa (opcional)" : "Capa (opcional)"} · {COVER.exts.map((x) => `.${x}`).join(", ")} · até {COVER.maxMb} MB · {textOnly ? "ideal 1080×1080 ou 1200×628" : "ideal 1080×1920"}
           </label>
           <input id="c-cover" type="file" className="input" accept={COVER.accept}
             onChange={(e) => setCover(e.target.files?.[0] ?? null)} />
-          <p className="section-hint">Sem capa, o Instagram usa o primeiro quadro do vídeo.</p>
+          <p className="section-hint">
+            {textOnly
+              ? `A imagem vai no grupo com o texto como legenda (até ${WHATSAPP_IMAGE_CAPTION_MAX} caracteres). Sem imagem, o WhatsApp monta a prévia do link.`
+              : "Sem capa, o Instagram usa o primeiro quadro do vídeo."}
+          </p>
         </>
       )}
       {fileError && <p className="form__error" role="alert">{fileError}</p>}
@@ -158,8 +163,8 @@ export function CampaignForm({ available, packages, onDone }: {
         </>
       )}
 
-      <label className="form__label" htmlFor="c-caption">Legenda · {captionLength(dest, caption)}/{dest.captionMax}{dest.channel === "linkedin" ? " (hashtags e símbolos contam a mais)" : ""}</label>
-      <textarea id="c-caption" name="caption" className="input textarea" rows={10} required maxLength={dest.captionMax}
+      <label className="form__label" htmlFor="c-caption">Legenda · {captionLength(dest, caption)}/{captionMax}{dest.channel === "linkedin" ? " (hashtags e símbolos contam a mais)" : ""}</label>
+      <textarea id="c-caption" name="caption" className="input textarea" rows={10} required maxLength={captionMax}
         value={caption} onChange={(e) => setCaption(e.target.value)}
         placeholder={dest.channel === "linkedin" ? "Texto do post. #Hashtags continuam clicáveis." : dest.channel === "whatsapp" ? "Mensagem do grupo, com o link (o WhatsApp monta a prévia)." : "Legenda do post, com as #hashtags no fim."} />
 

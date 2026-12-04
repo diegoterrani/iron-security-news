@@ -90,6 +90,30 @@ describe("fila do WhatsApp", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("texto com imagem de capa: manda a URL pública da imagem como mídia", async () => {
+    const image = "campanhas/auto/44444444-4444-4444-8444-444444444444/cover.jpg";
+    const { pool, calls } = fakePool([
+      { rowCount: 0 },
+      { rows: [{ id: JOB, story_id: null, lang: "pt", body: "Plantão", image }] },
+    ]);
+    expect(await claimWhatsappJob(pool, "https://abc.supabase.co/")).toEqual({
+      id: JOB, storyId: null, caption: "Plantão",
+      mediaUrl: `https://abc.supabase.co/storage/v1/object/public/media/${image}`,
+    });
+    expect(calls[1]!.sql).toMatch(/returning id, story_id, lang, body, image/);
+  });
+
+  it("texto com imagem sem SUPABASE_URL falha com o motivo, em vez de sair sem a imagem", async () => {
+    const { pool, calls } = fakePool([
+      { rowCount: 0 },
+      { rows: [{ id: JOB, story_id: null, lang: "pt", body: "Plantão", image: "campanhas/auto/44444444-4444-4444-8444-444444444444/cover.jpg" }] },
+      { rowCount: 1 },
+      { rows: [] },
+    ]);
+    expect(await claimWhatsappJob(pool)).toBeNull();
+    expect(String((calls[2]!.params as unknown[])[1])).toMatch(/SUPABASE_URL/);
+  });
+
   it("texto vazio falha com o motivo e passa para o próximo", async () => {
     const { pool, calls } = fakePool([
       { rowCount: 0 },
