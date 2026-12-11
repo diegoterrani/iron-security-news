@@ -22,17 +22,46 @@ const deny = (status: number, error: string) => Response.json({ ok: false, error
 /** A automação faz 2 chamadas por dia; 10 por minuto já é folga e segura força bruta. */
 export const AUTOMATION_RATE_LIMIT = 10;
 
+/**
+ * Cada credencial de automação tem o seu escopo. "publish" cadastra itens Prontos (não publica nada);
+ * "dispatch" é o disparo do agente CMO depois da aprovação no WhatsApp, com token e HMAC PRÓPRIOS, para que
+ * quem só cadastra não consiga publicar.
+ */
+export interface AutomationScope {
+  enabledVar: string;
+  tokenVar: string;
+  secretVar: string;
+  rateKey: string;
+  /** Segredos de outros escopos que este não pode repetir. */
+  distinctFrom: string[];
+}
+
+export const PUBLISH_SCOPE: AutomationScope = {
+  enabledVar: "AUTOMATION_API_ENABLED", tokenVar: "AUTOMATION_TOKEN", secretVar: "AUTOMATION_HMAC_SECRET",
+  rateKey: "automation", distinctFrom: ["AGENT_ADMIN_TOKEN", "AGENT_HMAC_SECRET"],
+};
+
+export const DISPATCH_SCOPE: AutomationScope = {
+  enabledVar: "CMO_DISPATCH_ENABLED", tokenVar: "CMO_DISPATCH_TOKEN", secretVar: "CMO_DISPATCH_HMAC_SECRET",
+  rateKey: "automation-dispatch",
+  distinctFrom: ["AGENT_ADMIN_TOKEN", "AGENT_HMAC_SECRET", "AUTOMATION_TOKEN", "AUTOMATION_HMAC_SECRET"],
+};
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Configuração mínima e separada da API do agente. Puro, para teste. */
-export function automationConfigProblem(env: NodeJS.ProcessEnv): string | null {
-  if (env.AUTOMATION_API_ENABLED !== "true") return "disabled";
-  const token = env.AUTOMATION_TOKEN ?? "";
-  const secret = env.AUTOMATION_HMAC_SECRET ?? "";
+export function automationConfigProblem(env: NodeJS.ProcessEnv, scope: AutomationScope = PUBLISH_SCOPE): string | null {
+  if (env[scope.enabledVar] !== "true") return "disabled";
+  const token = env[scope.tokenVar] ?? "";
+  const secret = env[scope.secretVar] ?? "";
   if (token.length < 32 || secret.length < 32) return "missing secrets";
   if (safeEqual(token, secret)) return "token equals secret";
-  if (env.AGENT_ADMIN_TOKEN && safeEqual(token, env.AGENT_ADMIN_TOKEN)) return "token reused from agent";
-  if (env.AGENT_HMAC_SECRET && safeEqual(secret, env.AGENT_HMAC_SECRET)) return "secret reused from agent";
+  for (const name of scope.distinctFrom) {
+    const other = env[name];
+    if (!other) continue;
+    if (safeEqual(token, other)) return name.startsWith("AGENT_") ? "token reused from agent" : "token reused from another scope";
+    if (safeEqual(secret, other)) return name.startsWith("AGENT_") ? "secret reused from agent" : "secret reused from another scope";
+  }
   if (!UUID_RE.test(env.AUTOMATION_ACTOR ?? "")) return "missing actor";
   return null;
 }
@@ -40,19 +69,20 @@ export function automationConfigProblem(env: NodeJS.ProcessEnv): string | null {
 export async function requireAutomation(
   request: Request,
   bodyText: string,
+  scope: AutomationScope = PUBLISH_SCOPE,
 ): Promise<{ ok: true; ctx: AutomationContext } | { ok: false; response: Response }> {
-  const problem = automationConfigProblem(process.env);
+  const problem = automationConfigProblem(process.env, scope);
   if (problem) {
     if (problem !== "disabled") console.error("[automation] configuração inválida", { problem });
     return { ok: false, response: deny(503, "Automation API disabled") };
   }
-  if (!bearerMatches(request.headers.get("authorization"), process.env.AUTOMATION_TOKEN)) {
+  if (!bearerMatches(request.headers.get("authorization"), process.env[scope.tokenVar])) {
     return { ok: false, response: deny(401, "Unauthorized") };
   }
 
   const db = agentDb();
   const { data: limited, error: rlError } = await db.rpc("agent_rate_hit", {
-    p_key: "automation", p_limit: AUTOMATION_RATE_LIMIT, p_window_seconds: 60,
+    p_key: scope.rateKey, p_limit: AUTOMATION_RATE_LIMIT, p_window_seconds: 60,
   });
   if (rlError) {
     console.error("[automation] rate limit indisponível", rlError.message);
@@ -62,7 +92,7 @@ export async function requireAutomation(
 
   const url = new URL(request.url);
   const signed = verifySignature({
-    secret: process.env.AUTOMATION_HMAC_SECRET ?? "",
+    secret: process.env[scope.secretVar] ?? "",
     timestamp: request.headers.get("x-automation-timestamp"),
     signature: request.headers.get("x-automation-signature"),
     method: request.method,
