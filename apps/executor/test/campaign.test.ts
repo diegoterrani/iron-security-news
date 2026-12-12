@@ -148,6 +148,84 @@ describe("publishReel (Instagram)", () => {
   });
 });
 
+describe("publishReel: timeout no media_publish (12/12/2026, Reels duplicados)", () => {
+  const timeout = () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); };
+  const run = (f: typeof fetch) => publishReel({ graphVersion: "v23.0", fetchImpl: f, sleep: async () => undefined },
+    { igUserId: "123", token: "t", videoUrl: "https://x/v.mp4", caption: "Legenda SSRF" });
+
+  it("o Instagram publicou mesmo com timeout: acha a mídia pela legenda e não chama media_publish de novo", async () => {
+    let publishes = 0;
+    const { f, calls } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/media_publish")) { publishes++; return timeout(); }
+      if (c.method === "GET" && c.url.pathname.endsWith("/900")) {
+        return { status_code: c.url.searchParams.get("fields") === "status_code" ? "PUBLISHED" : "FINISHED" };
+      }
+      if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) {
+        return { data: [
+          { id: "555", caption: "outra", permalink: "https://www.instagram.com/reel/x/" },
+          { id: "901", caption: "Legenda SSRF", permalink: "https://www.instagram.com/reel/ok/" },
+        ] };
+      }
+      throw new Error(c.url.toString());
+    });
+    expect(await run(f)).toEqual({ mediaId: "901", permalink: "https://www.instagram.com/reel/ok/" });
+    expect(publishes).toBe(1);
+    expect(calls.filter((c) => c.url.pathname.endsWith("/media_publish"))).toHaveLength(1);
+  });
+
+  it("publicado mas sem achar a mídia: devolve aviso (vira published, não failed)", async () => {
+    const { f } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/media_publish")) return timeout();
+      if (c.method === "GET" && c.url.pathname.endsWith("/900")) {
+        return { status_code: c.url.searchParams.get("fields") === "status_code" ? "PUBLISHED" : "FINISHED" };
+      }
+      if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) return { data: [] };
+      throw new Error(c.url.toString());
+    });
+    const r = await run(f);
+    expect(r.mediaId).toBeNull();
+    expect(r.warning).toMatch(/não reenvie/);
+  });
+
+  it("ainda não publicado (FINISHED): repete o media_publish no mesmo contêiner", async () => {
+    let publishes = 0;
+    const { f, calls } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/media_publish")) return ++publishes === 1 ? timeout() : { id: "901" };
+      if (c.method === "GET" && c.url.pathname.endsWith("/900")) return { status_code: "FINISHED" };
+      if (c.url.pathname.endsWith("/901")) return { permalink: "https://www.instagram.com/reel/abc/" };
+      throw new Error(c.url.toString());
+    });
+    expect(await run(f)).toEqual({ mediaId: "901", permalink: "https://www.instagram.com/reel/abc/" });
+    const pubs = calls.filter((c) => c.url.pathname.endsWith("/media_publish"));
+    expect(pubs).toHaveLength(2);
+    for (const c of pubs) expect(new URLSearchParams(String(c.body)).get("creation_id")).toBe("900");
+  });
+
+  it("sem confirmação nenhuma: falha pedindo para conferir o perfil antes de reenviar", async () => {
+    const { f } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/media_publish")) return timeout();
+      if (c.method === "GET" && c.url.pathname.endsWith("/900") && c.url.searchParams.get("fields") === "status_code") return timeout();
+      if (c.method === "GET" && c.url.pathname.endsWith("/900")) return { status_code: "FINISHED" };
+      throw new Error(c.url.toString());
+    });
+    await expect(run(f)).rejects.toThrow(/Confira o perfil antes de reenviar/);
+  });
+
+  it("erro da API (não rede) no media_publish continua falhando direto", async () => {
+    const { f } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/media_publish")) return new Response(JSON.stringify({ error: { message: "bloqueado", code: 9004 } }), { status: 400 });
+      if (c.method === "GET") return { status_code: "FINISHED" };
+      throw new Error(c.url.toString());
+    });
+    await expect(run(f)).rejects.toThrow(/bloqueado/);
+  });
+});
+
 describe("caminhos e PNG", () => {
   it("só aceita arquivos dentro de campanhas/<uuid>/", () => {
     expect(MEDIA_PATH_RE.test("campanhas/0b6f4c1e-1111-4a2b-9c3d-123456789abc/01-video.mp4")).toBe(true);
