@@ -4,7 +4,7 @@ import type { Pool } from "../db";
 import type { Logger } from "../logger";
 import { pngToJpeg } from "../render/jpeg";
 import { uploadObject, type StorageConfig } from "../render/storage";
-import { IgApiError, buildCaption, publishCarousel, refreshLongLivedToken, scrub, type IgApiDeps } from "./instagram-api";
+import { IgApiError, buildCaption, publishCarousel, refreshLongLivedToken, scrub, type IgApiDeps, type IgPublished } from "./instagram-api";
 
 export interface InstagramPublishDeps {
   pool: Pool;
@@ -76,9 +76,9 @@ export async function publishDueInstagramPosts(deps: InstagramPublishDeps): Prom
         log.info({ module: "publish", channel: "instagram", post: p.id }, "instagram dry-run");
       } else {
         await pool.query(
-          `update channel_posts set status = 'published', published_at = now(), external_id = $2, external_url = $3, last_error = null
+          `update channel_posts set status = 'published', published_at = now(), external_id = $2, external_url = $3, last_error = $4
             where id = $1`,
-          [p.id, result.mediaId, result.permalink],
+          [p.id, result.mediaId, result.permalink, result.warning ?? null],
         );
         await pool.query(
           "insert into audit_log (actor, action, entity, entity_id, diff) values (null, 'post.published', 'story', $1, $2)",
@@ -95,7 +95,7 @@ export async function publishDueInstagramPosts(deps: InstagramPublishDeps): Prom
   return published;
 }
 
-async function publishOne(deps: InstagramPublishDeps, p: ClaimedPost): Promise<"dry-run" | { mediaId: string; permalink: string | null }> {
+async function publishOne(deps: InstagramPublishDeps, p: ClaimedPost): Promise<"dry-run" | IgPublished> {
   const { pool } = deps;
   const { rows: [integ] } = await pool.query<{ account_id: string; access_token_enc: Buffer; status: string; expires_at: Date | null; meta: Record<string, unknown> }>(
     "select account_id, access_token_enc, status, expires_at, meta from integrations where id = $1",

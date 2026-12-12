@@ -33,6 +33,16 @@ export class IgApiError extends Error {
 }
 
 const TIMEOUT_MS = 20_000;
+/**
+ * media_publish pode demorar bem mais que as outras chamadas (o Instagram publica e só depois responde).
+ * Em 12/12/2026 três Reels saíram no perfil enquanto a chamada estourava os 20 s: o post virava "failed"
+ * e o reenvio duplicava. Por isso esta chamada tem prazo maior e, se ainda assim cair, conferimos o contêiner.
+ */
+const PUBLISH_TIMEOUT_MS = 90_000;
+/** Conferências do contêiner depois de uma falha de rede no media_publish (10 s entre elas, ~1 min). */
+const CONFIRM_ATTEMPTS = 6;
+/** Margem de relógio ao procurar a mídia recém-publicada no perfil. */
+const CLOCK_MARGIN_MS = 5 * 60_000;
 const BASE = "https://graph.instagram.com";
 const hostBase = (h: IgApiDeps["host"]) => (h === "facebook" ? "https://graph.facebook.com" : BASE);
 
@@ -42,14 +52,14 @@ export function scrub(msg: string): string {
 }
 
 async function call(
-  deps: IgApiDeps, token: string, method: "GET" | "POST", path: string, params: Record<string, string> = {},
+  deps: IgApiDeps, token: string, method: "GET" | "POST", path: string, params: Record<string, string> = {}, timeoutMs = TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
   // Os endpoints de publicação (/{ig-user-id}/media, media_publish, status_code) são iguais nos dois hosts.
   const url = new URL(`${hostBase(deps.host)}/${deps.graphVersion}/${path}`);
   const init: RequestInit = {
     method,
     headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   };
   if (method === "GET") for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   else init.body = new URLSearchParams(params);
@@ -90,7 +100,7 @@ export interface CarouselInput {
  * Publica um carrossel: um contêiner por imagem → contêiner CAROUSEL → espera FINISHED → media_publish.
  * Devolve o id da mídia e o permalink.
  */
-export async function publishCarousel(deps: IgApiDeps, input: CarouselInput): Promise<{ mediaId: string; permalink: string | null }> {
+export async function publishCarousel(deps: IgApiDeps, input: CarouselInput): Promise<IgPublished> {
   if (input.imageUrls.length < 2 || input.imageUrls.length > 10) throw new IgApiError("carrossel precisa de 2 a 10 imagens", null, 0);
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const children: string[] = [];
@@ -111,15 +121,7 @@ export async function publishCarousel(deps: IgApiDeps, input: CarouselInput): Pr
     await sleep(3000);
   }
   if (status !== "FINISHED") throw new IgApiError("o Instagram não terminou de processar o carrossel a tempo", null, 200);
-  const mediaId = idOf(await call(deps, input.token, "POST", `${input.igUserId}/media_publish`, { creation_id: creationId }), "publish");
-  let permalink: string | null = null;
-  try {
-    const m = await call(deps, input.token, "GET", mediaId, { fields: "permalink" });
-    permalink = typeof m.permalink === "string" && m.permalink.startsWith("https://") ? m.permalink : null;
-  } catch {
-    // Já publicado: sem permalink não é falha.
-  }
-  return { mediaId, permalink };
+  return publishContainer(deps, input.token, input.igUserId, creationId, input.caption, sleep);
 }
 
 export interface ReelInput {
@@ -136,7 +138,7 @@ export interface ReelInput {
  * O Instagram baixa e processa o vídeo de forma assíncrona; vídeos de 1 minuto levam de 30 s a alguns minutos,
  * então espera até ~6 min (o job tem `protect`, não se sobrepõe a si mesmo).
  */
-export async function publishReel(deps: IgApiDeps, input: ReelInput): Promise<{ mediaId: string; permalink: string | null }> {
+export async function publishReel(deps: IgApiDeps, input: ReelInput): Promise<IgPublished> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const creationId = idOf(
     await call(deps, input.token, "POST", `${input.igUserId}/media`, {
@@ -154,8 +156,100 @@ export async function publishReel(deps: IgApiDeps, input: ReelInput): Promise<{ 
     if (status === "ERROR" || status === "EXPIRED") throw new IgApiError(`processamento do vídeo: ${scrub(String(s.status ?? status))}`, null, 200);
   }
   if (status !== "FINISHED") throw new IgApiError("o Instagram não terminou de processar o vídeo a tempo", null, 200);
-  const mediaId = idOf(await call(deps, input.token, "POST", `${input.igUserId}/media_publish`, { creation_id: creationId }), "publish");
-  return { mediaId, permalink: await permalinkOf(deps, input.token, mediaId) };
+  return publishContainer(deps, input.token, input.igUserId, creationId, input.caption, sleep);
+}
+
+/** Resultado da publicação. mediaId null = o Instagram confirmou que publicou, mas não achamos o id/link. */
+export interface IgPublished {
+  mediaId: string | null;
+  permalink: string | null;
+  /** Aviso que não impede a publicação (o post saiu; não reenviar). */
+  warning?: string;
+}
+
+/** Falha de rede/timeout ou erro 5xx: o Instagram pode ter publicado mesmo sem responder. */
+const uncertain = (err: unknown) => err instanceof IgApiError && (err.httpStatus === 0 || err.httpStatus >= 500);
+
+/**
+ * media_publish à prova de timeout. Um contêiner só pode ser publicado uma vez, então:
+ * - se a chamada cair por rede/5xx, consulta o status_code do contêiner;
+ * - PUBLISHED: o post saiu → procura a mídia (mesma legenda, publicada a partir desta tentativa) e devolve id e link;
+ * - FINISHED: antes de tentar de novo, procura a mídia no perfil (o status pode demorar a virar PUBLISHED);
+ *   se não achar, repete o media_publish no mesmo contêiner (não duplica);
+ * - depois da 1ª falha incerta, nenhum erro vira "falha definitiva": sem confirmação, o erro pede para
+ *   conferir o perfil antes de reenviar (o post pode ter saído).
+ */
+async function publishContainer(
+  deps: IgApiDeps, token: string, igUserId: string, creationId: string, caption: string, sleep: (ms: number) => Promise<void>,
+): Promise<IgPublished> {
+  const tryPublish = async (): Promise<IgPublished> => {
+    const mediaId = idOf(await call(deps, token, "POST", `${igUserId}/media_publish`, { creation_id: creationId }, PUBLISH_TIMEOUT_MS), "publish");
+    return { mediaId, permalink: await permalinkOf(deps, token, mediaId) };
+  };
+  // Só aceita mídia publicada a partir daqui (margem para diferença de relógio com o Instagram).
+  const since = Date.now() - CLOCK_MARGIN_MS;
+  let lastErr: unknown;
+  try {
+    return await tryPublish();
+  } catch (err) {
+    if (!uncertain(err)) throw err;
+    lastErr = err;
+  }
+  for (let i = 0; i < CONFIRM_ATTEMPTS; i++) {
+    await sleep(10_000);
+    let status = "";
+    try {
+      status = String((await call(deps, token, "GET", creationId, { fields: "status_code" })).status_code ?? "");
+    } catch (err) {
+      lastErr = err;
+      continue;
+    }
+    if (status === "PUBLISHED") {
+      const found = await findPublished(deps, token, igUserId, caption, since);
+      return found ?? {
+        mediaId: null, permalink: null,
+        warning: "O Instagram confirmou a publicação, mas não respondeu com o link. Confira o perfil; não reenvie.",
+      };
+    }
+    if (status === "FINISHED") {
+      const found = await findPublished(deps, token, igUserId, caption, since);
+      if (found) return found;
+      try {
+        return await tryPublish();
+      } catch (err) {
+        lastErr = err; // pode ser "já publicado": confere de novo na próxima volta
+      }
+      continue;
+    }
+    if (status === "ERROR" || status === "EXPIRED") {
+      lastErr = new IgApiError(`contêiner ${status}`, null, 200);
+      break;
+    }
+  }
+  const why = lastErr instanceof IgApiError ? lastErr.message : "sem resposta";
+  throw new IgApiError(`sem confirmação do Instagram (${why}). Confira o perfil antes de reenviar.`, null, 0);
+}
+
+/** Procura, entre as mídias mais recentes do perfil, a mais nova com exatamente esta legenda e publicada desde `since`. */
+async function findPublished(
+  deps: IgApiDeps, token: string, igUserId: string, caption: string, since: number,
+): Promise<IgPublished | null> {
+  try {
+    const j = await call(deps, token, "GET", `${igUserId}/media`, { fields: "id,caption,permalink,timestamp", limit: "10" });
+    const list = Array.isArray(j.data) ? (j.data as Array<Record<string, unknown>>) : [];
+    const want = caption.trim();
+    const hits = list
+      .filter((m) => typeof m.caption === "string" && m.caption.trim() === want && /^\d+$/.test(String(m.id ?? "")))
+      .map((m) => ({ m, at: Date.parse(String(m.timestamp ?? "")) }))
+      .filter((h) => Number.isFinite(h.at) && h.at >= since)
+      .sort((a, b) => b.at - a.at);
+    const hit = hits[0]?.m;
+    if (!hit) return null;
+    const permalink = typeof hit.permalink === "string" && hit.permalink.startsWith("https://") ? hit.permalink : null;
+    return { mediaId: String(hit.id), permalink };
+  } catch {
+    return null;
+  }
 }
 
 async function permalinkOf(deps: IgApiDeps, token: string, mediaId: string): Promise<string | null> {
