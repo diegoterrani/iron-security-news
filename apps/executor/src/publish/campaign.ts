@@ -47,7 +47,8 @@ export interface CampaignPost {
 }
 
 interface Published {
-  externalId: string;
+  /** null = o Instagram confirmou a publicação, mas não devolveu o id (ver warning). */
+  externalId: string | null;
   url: string | null;
   /** Aviso que não impede a publicação (ex.: o 1º comentário falhou). */
   warning?: string;
@@ -144,7 +145,7 @@ async function publishOne(deps: CampaignPublishDeps, p: CampaignPost): Promise<"
     const r = p.format === "reel"
       ? await publishReel(api, { igUserId: integ.account_id, token, videoUrl: urls[0]!, caption, coverUrl })
       : await publishCarousel(api, { igUserId: integ.account_id, token, imageUrls: urls, caption });
-    return { externalId: r.mediaId, url: r.permalink };
+    return { externalId: r.mediaId, url: r.permalink, warning: r.warning };
   }
 
   // LinkedIn: os bytes sobem pela API (não por URL).
