@@ -41,6 +41,8 @@ const TIMEOUT_MS = 20_000;
 const PUBLISH_TIMEOUT_MS = 90_000;
 /** Conferências do contêiner depois de uma falha de rede no media_publish (10 s entre elas, ~1 min). */
 const CONFIRM_ATTEMPTS = 6;
+/** Margem de relógio ao procurar a mídia recém-publicada no perfil. */
+const CLOCK_MARGIN_MS = 5 * 60_000;
 const BASE = "https://graph.instagram.com";
 const hostBase = (h: IgApiDeps["host"]) => (h === "facebook" ? "https://graph.facebook.com" : BASE);
 
@@ -171,9 +173,11 @@ const uncertain = (err: unknown) => err instanceof IgApiError && (err.httpStatus
 /**
  * media_publish à prova de timeout. Um contêiner só pode ser publicado uma vez, então:
  * - se a chamada cair por rede/5xx, consulta o status_code do contêiner;
- * - PUBLISHED: o post saiu → procura a mídia (legenda igual) entre as mais recentes do perfil e devolve id e link;
- * - FINISHED: ainda não saiu → tenta o media_publish de novo (mesmo contêiner, não duplica);
- * - sem confirmação: erro explícito pedindo para conferir o perfil antes de reenviar.
+ * - PUBLISHED: o post saiu → procura a mídia (mesma legenda, publicada a partir desta tentativa) e devolve id e link;
+ * - FINISHED: antes de tentar de novo, procura a mídia no perfil (o status pode demorar a virar PUBLISHED);
+ *   se não achar, repete o media_publish no mesmo contêiner (não duplica);
+ * - depois da 1ª falha incerta, nenhum erro vira "falha definitiva": sem confirmação, o erro pede para
+ *   conferir o perfil antes de reenviar (o post pode ter saído).
  */
 async function publishContainer(
   deps: IgApiDeps, token: string, igUserId: string, creationId: string, caption: string, sleep: (ms: number) => Promise<void>,
@@ -182,6 +186,8 @@ async function publishContainer(
     const mediaId = idOf(await call(deps, token, "POST", `${igUserId}/media_publish`, { creation_id: creationId }, PUBLISH_TIMEOUT_MS), "publish");
     return { mediaId, permalink: await permalinkOf(deps, token, mediaId) };
   };
+  // Só aceita mídia publicada a partir daqui (margem para diferença de relógio com o Instagram).
+  const since = Date.now() - CLOCK_MARGIN_MS;
   let lastErr: unknown;
   try {
     return await tryPublish();
@@ -191,43 +197,53 @@ async function publishContainer(
   }
   for (let i = 0; i < CONFIRM_ATTEMPTS; i++) {
     await sleep(10_000);
-    let status: string;
+    let status = "";
     try {
       status = String((await call(deps, token, "GET", creationId, { fields: "status_code" })).status_code ?? "");
     } catch (err) {
-      if (!uncertain(err)) throw err;
       lastErr = err;
       continue;
     }
     if (status === "PUBLISHED") {
-      const found = await findPublished(deps, token, igUserId, caption);
+      const found = await findPublished(deps, token, igUserId, caption, since);
       return found ?? {
         mediaId: null, permalink: null,
         warning: "O Instagram confirmou a publicação, mas não respondeu com o link. Confira o perfil; não reenvie.",
       };
     }
     if (status === "FINISHED") {
+      const found = await findPublished(deps, token, igUserId, caption, since);
+      if (found) return found;
       try {
         return await tryPublish();
       } catch (err) {
-        if (!uncertain(err)) throw err;
-        lastErr = err;
+        lastErr = err; // pode ser "já publicado": confere de novo na próxima volta
       }
       continue;
     }
-    if (status === "ERROR" || status === "EXPIRED") throw new IgApiError(`publicação recusada pelo Instagram (${status})`, null, 200);
+    if (status === "ERROR" || status === "EXPIRED") {
+      lastErr = new IgApiError(`contêiner ${status}`, null, 200);
+      break;
+    }
   }
   const why = lastErr instanceof IgApiError ? lastErr.message : "sem resposta";
   throw new IgApiError(`sem confirmação do Instagram (${why}). Confira o perfil antes de reenviar.`, null, 0);
 }
 
-/** Procura, entre as mídias mais recentes do perfil, a que tem exatamente esta legenda. */
-async function findPublished(deps: IgApiDeps, token: string, igUserId: string, caption: string): Promise<IgPublished | null> {
+/** Procura, entre as mídias mais recentes do perfil, a mais nova com exatamente esta legenda e publicada desde `since`. */
+async function findPublished(
+  deps: IgApiDeps, token: string, igUserId: string, caption: string, since: number,
+): Promise<IgPublished | null> {
   try {
     const j = await call(deps, token, "GET", `${igUserId}/media`, { fields: "id,caption,permalink,timestamp", limit: "10" });
     const list = Array.isArray(j.data) ? (j.data as Array<Record<string, unknown>>) : [];
     const want = caption.trim();
-    const hit = list.find((m) => typeof m.caption === "string" && m.caption.trim() === want && /^\d+$/.test(String(m.id ?? "")));
+    const hits = list
+      .filter((m) => typeof m.caption === "string" && m.caption.trim() === want && /^\d+$/.test(String(m.id ?? "")))
+      .map((m) => ({ m, at: Date.parse(String(m.timestamp ?? "")) }))
+      .filter((h) => Number.isFinite(h.at) && h.at >= since)
+      .sort((a, b) => b.at - a.at);
+    const hit = hits[0]?.m;
     if (!hit) return null;
     const permalink = typeof hit.permalink === "string" && hit.permalink.startsWith("https://") ? hit.permalink : null;
     return { mediaId: String(hit.id), permalink };

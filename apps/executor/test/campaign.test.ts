@@ -163,8 +163,10 @@ describe("publishReel: timeout no media_publish (12/12/2026, Reels duplicados)",
       }
       if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) {
         return { data: [
-          { id: "555", caption: "outra", permalink: "https://www.instagram.com/reel/x/" },
-          { id: "901", caption: "Legenda SSRF", permalink: "https://www.instagram.com/reel/ok/" },
+          { id: "555", caption: "outra", permalink: "https://www.instagram.com/reel/x/", timestamp: new Date().toISOString() },
+          { id: "901", caption: "Legenda SSRF", permalink: "https://www.instagram.com/reel/ok/", timestamp: new Date().toISOString() },
+          // Post antigo com a mesma legenda (ex.: reenvio de outro dia) não pode ser confundido.
+          { id: "400", caption: "Legenda SSRF", permalink: "https://www.instagram.com/reel/velho/", timestamp: "2026-01-01T10:00:00+0000" },
         ] };
       }
       throw new Error(c.url.toString());
@@ -181,7 +183,9 @@ describe("publishReel: timeout no media_publish (12/12/2026, Reels duplicados)",
       if (c.method === "GET" && c.url.pathname.endsWith("/900")) {
         return { status_code: c.url.searchParams.get("fields") === "status_code" ? "PUBLISHED" : "FINISHED" };
       }
-      if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) return { data: [] };
+      if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) {
+        return { data: [{ id: "400", caption: "Legenda SSRF", timestamp: "2026-01-01T10:00:00+0000" }] };
+      }
       throw new Error(c.url.toString());
     });
     const r = await run(f);
@@ -195,6 +199,7 @@ describe("publishReel: timeout no media_publish (12/12/2026, Reels duplicados)",
       if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
       if (c.url.pathname.endsWith("/media_publish")) return ++publishes === 1 ? timeout() : { id: "901" };
       if (c.method === "GET" && c.url.pathname.endsWith("/900")) return { status_code: "FINISHED" };
+      if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) return { data: [] };
       if (c.url.pathname.endsWith("/901")) return { permalink: "https://www.instagram.com/reel/abc/" };
       throw new Error(c.url.toString());
     });
@@ -210,6 +215,35 @@ describe("publishReel: timeout no media_publish (12/12/2026, Reels duplicados)",
       if (c.url.pathname.endsWith("/media_publish")) return timeout();
       if (c.method === "GET" && c.url.pathname.endsWith("/900") && c.url.searchParams.get("fields") === "status_code") return timeout();
       if (c.method === "GET" && c.url.pathname.endsWith("/900")) return { status_code: "FINISHED" };
+      throw new Error(c.url.toString());
+    });
+    await expect(run(f)).rejects.toThrow(/Confira o perfil antes de reenviar/);
+  });
+
+  it("status FINISHED mas a mídia já está no perfil: não chama media_publish de novo", async () => {
+    let publishes = 0;
+    const { f } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/media_publish")) { publishes++; return timeout(); }
+      if (c.method === "GET" && c.url.pathname.endsWith("/900")) return { status_code: "FINISHED" };
+      if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) {
+        return { data: [{ id: "901", caption: "Legenda SSRF", permalink: "https://www.instagram.com/reel/ok/", timestamp: new Date().toISOString() }] };
+      }
+      throw new Error(c.url.toString());
+    });
+    expect(await run(f)).toEqual({ mediaId: "901", permalink: "https://www.instagram.com/reel/ok/" });
+    expect(publishes).toBe(1);
+  });
+
+  it("2º media_publish recusado (4xx) depois de um timeout não vira falha definitiva", async () => {
+    let publishes = 0;
+    const { f } = api((c) => {
+      if (c.method === "POST" && c.url.pathname.endsWith("/123/media")) return { id: "900" };
+      if (c.url.pathname.endsWith("/media_publish")) {
+        return ++publishes === 1 ? timeout() : new Response(JSON.stringify({ error: { message: "already published", code: 100 } }), { status: 400 });
+      }
+      if (c.method === "GET" && c.url.pathname.endsWith("/900")) return { status_code: "FINISHED" };
+      if (c.method === "GET" && c.url.pathname.endsWith("/123/media")) return { data: [] };
       throw new Error(c.url.toString());
     });
     await expect(run(f)).rejects.toThrow(/Confira o perfil antes de reenviar/);
